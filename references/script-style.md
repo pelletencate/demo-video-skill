@@ -57,12 +57,18 @@ Bare imperatives sound like a manual read aloud. The demonstrator talks as someo
 - Draft: "New columns land at the end. Drag a header to move it."
 - Say: "When you add a column, it gets added all the way on the right. You can reorder the columns just by dragging them across."
 
-## Tell the viewer where to look, and name controls as they are labelled
+## Say what kind of thing it is, and where to look
 
-- Draft: "Top right, this button shows how old the data is. Hover it for the exact time."
-- Say: "Look at the top right: this button shows how old the data is."
+Name the control by its type and its label: "the Filters button", not "Filters"; 'the link that says "what's new"', not "what's new". A bare label could be a heading, a tab or a word in the text. Saying the kind (button, link, tab, menu, checkbox, field, column header) tells the viewer what to look for and what the pointer is about to do. Say where when it isn't obvious.
+
+- Draft: "Filters opens the sidebar."
+- Say: "The "Filters" button opens the sidebar."
 - Draft: "Columns opens the full list."
 - Say: "The "Columns" button opens the full list of available columns."
+- Draft: "Open What's new."
+- Say: "Click the link that says "What's new"."
+- Draft: "Top right, this button shows how old the data is. Hover it for the exact time."
+- Say: "Look at the top right: this button shows how old the data is."
 - Quote the on-screen label: the "Filters" button, "Group by", "Generate report", "undo", "Collapse all". Leave out actions the scene doesn't need to show (the hover for an exact time was dropped).
 
 ## Numbers: digits for a person, words for the speech synthesizer

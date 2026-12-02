@@ -46,7 +46,7 @@ Empty or random data makes a feature look broken. Build data whose numbers make 
 Write `DEMO/scenes.json`: `[{"id": "01_intro", "text": "..."}, ...]`. One scene per idea, 10–15 scenes. Ids sort in playing order.
 
 - **Length:** Kokoro speaks at ~150 words per minute, and each scene adds ~1–3 s of actions and pauses. For 3 minutes, write about 450 words; 420 words came out at 2:40.
-- Say what the viewer is looking at, in the order they see it. Name controls by their on-screen label.
+- Say what the viewer is looking at, in the order they see it. Name a control by its type and its on-screen label: "the Filters button", 'the link that says "What's new"', never the bare label.
 - Write for the ear: short sentences. For Kokoro, spell out numbers where they read oddly ("twenty-five percent"); for a person narrating, write digits ("25%").
 - **Write the first draft the way a person would say it.** Read `references/script-style.md` before writing: it has before/after pairs from a script the narrator rewrote scene by scene (announce the topic, a signpost sentence per scene, behaviour not internals, "why" clauses, "Let's…" for actions). Fewer rewrites means fewer retakes.
 - Follow the project's vocabulary rules (glossaries, reserved words) in the narration as in code.
