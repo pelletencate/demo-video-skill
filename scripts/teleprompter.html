@@ -7,7 +7,7 @@
 <!--
   Served by teleprompter.py. The text sits at the top centre of the screen, right under the camera, so reading it
   looks like looking into the lens. Space records (after a 3-second countdown) and stops; Escape discards a take.
-  Text longer than the window scrolls during a take at Kokoro's pace, so the line being read stays on top.
+  Text longer than the window scrolls during a take at Kokoro's pace, so the line being read stays second from the top, under the line just read.
   - and + change the text size, [ and ] slow the scrolling down or speed it up.
   The page goes full-screen on the first take, or with F, so the text sits right under the camera.
 -->
@@ -335,7 +335,7 @@ function timer () {
   setTimeout(timer, 100)
 }
 
-// -- long text: scrolled at Kokoro's pace, so the line being read stays on top ---------------
+// -- long text: scrolled at Kokoro's pace, so the line being read stays near the top -----------
 
 const FALLBACK_WORD = 0.4 // seconds per word (150 a minute) where Kokoro's timing is unknown
 
@@ -352,7 +352,8 @@ function scrollText (index) {
   words.forEach((word, i) => word.classList.toggle('past', i < index && app.phase === 'recording'))
   const overflows = $('#text').scrollHeight > $('#window').clientHeight + 2
   const line = parseFloat(getComputedStyle($('#window')).lineHeight)
-  const top = index >= 0 && overflows ? Math.floor((words[index].offsetTop + line / 2) / line) * line : 0
+  // The line just read stays in view above the current one, for a reader who falls behind the scrolling.
+  const top = index >= 0 && overflows ? Math.max(0, Math.floor((words[index].offsetTop + line / 2) / line) - 1) * line : 0
   $('#text').style.transform = `translateY(${-top}px)`
 }
 
