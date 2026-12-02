@@ -32,7 +32,8 @@ from timing import check, narration_length  # noqa: E402
 
 LEAD_IN = 0.15  # seconds kept before the first word
 TAIL = 0.35     # seconds kept after the last word
-CLEANUP = "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11"
+# Rumble out, loudness evened. No denoiser: afftdn took ~11 dB off everything above 4 kHz and dulled the voice.
+CLEANUP = "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"
 PAGE = Path(__file__).with_name("teleprompter.html")
 
 
