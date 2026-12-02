@@ -31,7 +31,8 @@ def cue_time(words, word, nth=0, scene="?"):
 
 
 def load_cues(workdir):
-    """cues.json: {scene: {"<word>#<nth>": {"word", "nth"}}}, from each cue as the scenario names it to its word now."""
+    """cues.json: {scene: {"<word>#<nth>": {"word", "nth"[, "offset"]}}}, from each cue as the scenario names it to
+    where it is now; an "offset" there replaces the scenario's."""
     path = Path(workdir) / "cues.json"
     if path.exists():
         return json.loads(path.read_text())
@@ -90,7 +91,7 @@ def follow_edit(workdir, scene, old_text, new_text):
                 continue
             asked = cue.get("asked") or {"word": cue["word"], "nth": cue.get("nth", 0)}
             moved = moved_cue(old_text, new_text, cue["word"], cue.get("nth", 0))
-            if moved is None or (moved["word"], moved["nth"]) == (cue["word"], cue.get("nth", 0)):
+            if moved is None or (moved["word"].lower(), moved["nth"]) == (cue["word"].lower(), cue.get("nth", 0)):
                 continue
             moves.append({"from": cue["word"], "to": moved["word"]})
             hold["cue"] = {**cue, **moved, "asked": asked}

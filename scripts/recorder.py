@@ -92,7 +92,8 @@ class Scene:
         moved = load_cues(self.take.demo.workdir).get(self.id, {}).get(f"{word}#{nth}")
         cue = {"word": word, "nth": nth}
         if moved:
-            cue = {**moved, "asked": cue}
+            cue = {"word": moved["word"], "nth": moved["nth"], "asked": cue}
+            offset = moved.get("offset", offset)
         self._hold(self.cue_time(cue["word"], cue["nth"]) + offset, cue={**cue, "offset": offset})
 
     def until(self, seconds):
