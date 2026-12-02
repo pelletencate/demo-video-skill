@@ -116,6 +116,7 @@ Run it with `run_in_background`: it opens the teleprompter in the user's default
 
 - the text sits under the camera, so reading it looks like looking into the lens; line their face up in the circle, which is exactly what the bubble shows; pick the same mic as the room profile;
 - **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it); **Esc** discards; arrows move between scenes; **P** plays the processed take; **E** edits the text;
+- **-** and **+** change the text size; long text scrolls during a take at Kokoro's pace so the line being read stays on top, and **[** and **]** slow that scrolling down or speed it up (both settings stick in that browser);
 - stay quiet during the countdown: it is the noise sample for that take;
 - read at a natural pace, and after the last word keep looking at the camera for a moment before stopping: that moment covers the gap until the next scene;
 - after each take the page says what it heard and whether the timing works. "Too fast before …" means a cue word came before the screen was there: leave more room before that word or retake. Small gaps are absorbed automatically (the action plays faster, the narration pauses at a break).

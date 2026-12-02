@@ -63,6 +63,15 @@ class Studio:
             return json.loads(path.read_text())
         return None
 
+    def pace(self, scene_id, status):
+        """When Kokoro starts each word of the scene, which the page scrolls long text by; [] when unknown."""
+        kokoro = self.workdir / "tts-kokoro" / f"{scene_id}.words.json"
+        if not kokoro.exists() and status == "kokoro":
+            kokoro = self.workdir / "tts" / f"{scene_id}.words.json"
+        if not kokoro.exists():
+            return []
+        return [round(word["s"], 2) for word in json.loads(kokoro.read_text()) if word["w"].strip(PUNCTUATION + " ")]
+
     def notes(self):
         try:
             return check(self.workdir)
@@ -79,7 +88,8 @@ class Studio:
                 status = "recorded"
             else:
                 status = "stale"
-            scenes.append({**scene, "status": status, "length": meta and meta["end"] - meta["start"]})
+            scenes.append({**scene, "status": status, "length": meta and meta["end"] - meta["start"],
+                           "pace": self.pace(scene["id"], status)})
         return {"face": self.face, "scenes": scenes, "notes": self.notes(),
                 "takes": any(self.workdir.glob("*.holds.json"))}
 

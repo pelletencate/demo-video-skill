@@ -7,6 +7,8 @@
 <!--
   Served by teleprompter.py. The text sits at the top centre of the screen, right under the camera, so reading it
   looks like looking into the lens. Space records (after a 3-second countdown) and stops; Escape discards a take.
+  Text longer than the window scrolls during a take at Kokoro's pace, so the line being read stays on top.
+  - and + change the text size, [ and ] slow the scrolling down or speed it up.
   The page goes full-screen on the first take, or with F, so the text sits right under the camera.
 -->
 <style>
@@ -24,15 +26,18 @@
 
   #prompt { padding: 2vh 16px 1.5vh; display: grid; justify-items: center; gap: 10px; }
   /* A column a quarter of the screen wide, right under the camera, keeps the eyes from visibly sweeping sideways. */
-  #text, #editor { width: max(25vw, 240px); font-size: clamp(16px, 1.35vw, 24px); line-height: 1.45;
-    font-weight: 500; letter-spacing: .005em; transition: opacity .2s; }
+  #window, #editor { width: max(25vw, 240px); font-size: var(--font, clamp(16px, 1.35vw, 24px)); line-height: 1.45;
+    font-weight: 500; letter-spacing: .005em; }
+  #window { position: relative; height: calc(4 * 1.45em); overflow: hidden; }
+  #text { transition: opacity .2s, transform .5s ease; }
+  #text .past { opacity: .45; }
   #text.dim { opacity: .35; }
   #text mark { background: none; color: var(--warn); text-decoration: underline wavy var(--warn) 2px;
     text-underline-offset: 6px; }
   #editor { display: none; background: var(--panel); color: var(--text); border: 1px solid var(--accent);
     border-radius: 10px; padding: 8px 12px; font-family: inherit; resize: none; min-height: 5em; }
   body.editing #editor { display: block; }
-  body.editing #text { display: none; }
+  body.editing #window { display: none; }
   #rec { height: 22px; font-size: 14px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
   #rec .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); display: none; }
   body.recording #rec .dot { display: block; animation: pulse 1s infinite; }
@@ -81,6 +86,7 @@
   footer button:disabled { opacity: .4; cursor: default; }
   #record { background: var(--rec); border-color: var(--rec); font-weight: 600; min-width: 150px; justify-content: center; }
   #record kbd { color: #fff; border-color: rgba(255, 255, 255, .5); }
+  #pace { font-size: 13px; color: var(--muted); min-width: 72px; text-align: center; }
   footer select { font: inherit; font-size: 13px; color: var(--muted); background: var(--panel);
     border: 1px solid var(--line); border-radius: 8px; padding: 6px; max-width: 220px; }
   .spacer { width: 16px; }
@@ -94,7 +100,7 @@
 </head>
 <body>
   <section id="prompt">
-    <div id="text"></div>
+    <div id="window"><div id="text"></div></div>
     <textarea id="editor" spellcheck="true"></textarea>
     <div id="rec"><span class="dot"></span><span id="rec-label"></span></div>
   </section>
@@ -120,6 +126,11 @@
     <span class="spacer"></span>
     <select id="camera" title="Camera"></select>
     <select id="mic" title="Microphone"></select>
+    <button id="smaller" title="Smaller text">A− <kbd>-</kbd></button>
+    <button id="larger" title="Larger text">A+ <kbd>+</kbd></button>
+    <button id="slower" title="Scroll long text more slowly">Slower <kbd>[</kbd></button>
+    <span id="pace" title="Scrolling pace, relative to Kokoro's reading"></span>
+    <button id="faster" title="Scroll long text faster">Faster <kbd>]</kbd></button>
     <button id="fullscreen" title="Full screen puts the text right under the camera">Full screen <kbd>F</kbd></button>
     <button id="done" title="Close the teleprompter">Done</button>
   </footer>
@@ -153,12 +164,14 @@ function render () {
   const issues = app.notes.filter(note => note.scene === current.id && note.kind !== 'fixed')
   const marked = new Set()
   $('#text').innerHTML = current.text.split(/(\s+)/).map(token => {
+    if (!token.trim()) return token
     const issue = issues.find(note => !marked.has(note) &&
       token.toLowerCase().replace(/^\W+/, '').startsWith(note.cue.toLowerCase()))
-    if (!issue) return escape(token)
+    if (!issue) return `<span class="w">${escape(token)}</span>`
     marked.add(issue)
-    return `<mark>${escape(token)}</mark>`
+    return `<span class="w"><mark>${escape(token)}</mark></span>`
   }).join('')
+  if (app.phase !== 'recording') scrollText(-1)
   $('#text').classList.toggle('dim', app.phase === 'counting')
 
   $('#scenes').innerHTML = app.scenes.map((s, i) => {
@@ -300,16 +313,74 @@ async function record () {
     await sleep(1000)
     if (app.phase !== 'counting') return
   }
-  app.startedAt = performance.now()
+  app.startedAt = app.tickedAt = performance.now()
+  app.read = 0
   setPhase('recording')
   timer()
 }
 
 function timer () {
   if (app.phase !== 'recording') return
-  $('#rec-label').textContent = `recording ${((performance.now() - app.startedAt) / 1000).toFixed(1)}s: ` +
+  const now = performance.now()
+  app.read += (now - app.tickedAt) / 1000 * app.rate // seconds of Kokoro's reading covered so far
+  app.tickedAt = now
+  $('#rec-label').textContent = `recording ${((now - app.startedAt) / 1000).toFixed(1)}s: ` +
     'space to stop, Esc to discard'
+  scrollText(wordAt(app.read))
   setTimeout(timer, 100)
+}
+
+// -- long text: scrolled at Kokoro's pace, so the line being read stays on top ---------------
+
+const FALLBACK_WORD = 0.4 // seconds per word (150 a minute) where Kokoro's timing is unknown
+
+function wordAt (seconds) {
+  const words = $('#text').querySelectorAll('.w').length
+  const pace = scene().pace
+  if (!pace.length) return Math.min(words - 1, Math.floor(seconds / FALLBACK_WORD))
+  const spoken = pace.filter(start => start <= seconds).length - 1
+  return Math.min(words - 1, Math.floor(Math.max(0, spoken) * words / pace.length)) // edited text: proportional
+}
+
+function scrollText (index) {
+  const words = [...$('#text').querySelectorAll('.w')]
+  words.forEach((word, i) => word.classList.toggle('past', i < index && app.phase === 'recording'))
+  const overflows = $('#text').scrollHeight > $('#window').clientHeight + 2
+  const line = parseFloat(getComputedStyle($('#window')).lineHeight)
+  const top = index >= 0 && overflows ? Math.floor((words[index].offsetTop + line / 2) / line) * line : 0
+  $('#text').style.transform = `translateY(${-top}px)`
+}
+
+// -- text size and pace: kept per browser ---------------------------------------------------
+
+function stored (key, fallback) {
+  try { return Number(localStorage.getItem(key)) || fallback } catch { return fallback }
+}
+
+function store (key, value) {
+  try { localStorage.setItem(key, value) } catch {}
+}
+
+app.rate = stored('teleprompter.rate', 1)
+app.font = stored('teleprompter.font', 0)
+
+function applySettings () {
+  if (app.font) document.documentElement.style.setProperty('--font', `${app.font}px`)
+  $('#pace').textContent = `pace ${Math.round(app.rate * 100)}%`
+}
+
+function resizeText (step) {
+  const current = parseFloat(getComputedStyle($('#window')).fontSize)
+  app.font = Math.max(12, Math.min(48, Math.round(current) + 2 * step))
+  store('teleprompter.font', app.font)
+  applySettings()
+  if (app.phase !== 'recording') scrollText(-1)
+}
+
+function changePace (step) {
+  app.rate = Math.max(0.7, Math.min(1.4, Math.round((app.rate + step) * 100) / 100))
+  store('teleprompter.rate', app.rate)
+  applySettings()
 }
 
 function discard () {
@@ -378,6 +449,11 @@ document.addEventListener('mousedown', event => { if (event.target.closest('butt
 $('#record').onclick = primary
 $('#play').onclick = play
 $('#fullscreen').onclick = toggleFullscreen
+$('#smaller').onclick = () => resizeText(-1)
+$('#larger').onclick = () => resizeText(1)
+$('#slower').onclick = () => changePace(-0.05)
+$('#faster').onclick = () => changePace(0.05)
+applySettings()
 $('#edit').onclick = toggleEdit
 $('#prev').onclick = () => go(app.index - 1)
 $('#next').onclick = () => go(app.index + 1)
@@ -401,15 +477,19 @@ document.addEventListener('keydown', event => {
     return
   }
   if (event.target.tagName === 'SELECT') return
-  const busy = ['counting', 'recording', 'processing'].includes(app.phase)
+  // These work during a take too.
   if (event.code === 'Space') { event.preventDefault(); primary() }
   else if (event.key === 'Escape' && (app.phase === 'counting' || app.phase === 'recording')) discard()
-  else if (busy) return
-  else if (event.key === 'ArrowRight') go(app.index + 1)
+  else if (event.key === '-' || event.key === '_') resizeText(-1)
+  else if (event.key === '=' || event.key === '+') resizeText(1)
+  else if (event.key === '[') changePace(-0.05)
+  else if (event.key === ']') changePace(0.05)
+  else if (event.key.toLowerCase() === 'f') toggleFullscreen()
+  if (['counting', 'recording', 'processing'].includes(app.phase)) return
+  if (event.key === 'ArrowRight') go(app.index + 1)
   else if (event.key === 'ArrowLeft') go(app.index - 1)
   else if (event.key.toLowerCase() === 'p' && scene().status !== 'kokoro') play()
   else if (event.key.toLowerCase() === 'e') { event.preventDefault(); toggleEdit() }
-  else if (event.key.toLowerCase() === 'f') toggleFullscreen()
 })
 
 load().then(() => {
