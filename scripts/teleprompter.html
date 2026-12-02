@@ -10,6 +10,9 @@
   Text longer than the window scrolls during a take at Kokoro's pace, so the line being read stays second from the top, under the line just read.
   - and + change the text size, [ and ] slow the scrolling down or speed it up.
   The page goes full-screen on the first take, or with F, so the text sits right under the camera.
+  Hold T (or the button) to talk to Claude: what to change in the text, or an example of how it should sound.
+  The strip under the stage shows what happens on screen in this scene, step by step. After a take Claude checks
+  that the words fit those steps; Space then confirms, and the next scene opens.
 -->
 <style>
   :root {
@@ -20,7 +23,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  body { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  body { display: grid; grid-template-rows: auto 1fr auto auto; overflow: hidden; }
   kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px;
     color: var(--muted); }
 
@@ -28,10 +31,12 @@
   /* A column a quarter of the screen wide, right under the camera, keeps the eyes from visibly sweeping sideways. */
   #window, #editor { width: max(25vw, 240px); font-size: var(--font, clamp(16px, 1.35vw, 24px)); line-height: 1.45;
     font-weight: 500; letter-spacing: .005em; }
+  #intent { color: var(--muted); font-size: 13px; max-width: 70ch; text-align: center; min-height: 1.4em; }
   #window { position: relative; height: calc(4 * 1.45em); overflow: hidden; }
   #text { transition: opacity .2s, transform .5s ease; }
   #text .past { opacity: .45; }
   #text.dim { opacity: .35; }
+  #text .hint { color: var(--muted); font-style: italic; font-weight: 400; }
   #text mark { background: none; color: var(--warn); text-decoration: underline wavy var(--warn) 2px;
     text-underline-offset: 6px; }
   #editor { display: none; background: var(--panel); color: var(--text); border: 1px solid var(--accent);
@@ -63,6 +68,22 @@
   #media-error { position: absolute; inset: 0; display: none; place-items: center; padding: 24px; text-align: center;
     color: var(--muted); }
 
+  #board { display: none; gap: 12px; padding: 10px 24px 12px; overflow-x: auto; justify-content: safe center; }
+  #board.has { display: flex; }
+  .beat { flex: none; width: 200px; font-size: 12px; color: var(--muted); line-height: 1.3; }
+  .beat .shot { position: relative; background: #000; border-radius: 8px; overflow: hidden; border: 1px solid var(--line);
+    margin-bottom: 4px; min-height: 40px; }
+  .beat img { display: block; width: 100%; height: auto; }
+  .beat .dot { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: rgba(255, 77, 94, .85);
+    border: 2px solid #fff; transform: translate(-50%, -50%); box-shadow: 0 0 0 4px rgba(255, 77, 94, .3); }
+  .beat .num { position: absolute; left: 6px; top: 6px; background: rgba(0, 0, 0, .7); color: #fff; border-radius: 10px;
+    padding: 0 7px; font-weight: 600; }
+  .beat b { color: var(--text); font-weight: 600; }
+  #result .chat.you { border-color: var(--accent); }
+  #result .chat.claude { border-color: var(--ok); color: var(--text); }
+  #result ul { margin: 4px 0 0; padding-left: 18px; }
+  #talk.on { background: var(--accent); border-color: var(--accent); color: #0b0b10; }
+  #talk.on kbd { color: #0b0b10; border-color: rgba(0, 0, 0, .4); }
   #result { grid-column: 3; font-size: 14px; color: var(--muted); max-width: 42ch; display: grid; gap: 8px; }
   #result .note { padding: 8px 10px; border-radius: 8px; background: var(--panel); border-left: 3px solid var(--line); }
   #result .note.late, #result .note.missing, #result .note.error { border-color: var(--warn); color: var(--text); }
@@ -100,6 +121,7 @@
 </head>
 <body>
   <section id="prompt">
+    <div id="intent"></div>
     <div id="window"><div id="text"></div></div>
     <textarea id="editor" spellcheck="true"></textarea>
     <div id="rec"><span class="dot"></span><span id="rec-label"></span></div>
@@ -117,9 +139,13 @@
     <div id="result"></div>
   </main>
 
+  <section id="board"></section>
+
   <footer>
     <button id="prev" title="Previous scene">← <kbd>←</kbd></button>
     <button id="record"><span id="record-label">Record</span> <kbd>space</kbd></button>
+    <button id="retake" title="Record this scene again">Retake <kbd>R</kbd></button>
+    <button id="talk" title="Hold while you talk: tell Claude what to change, or give an example">Talk to Claude <kbd>T</kbd></button>
     <button id="play" title="Play the cleaned-up take">Play <kbd>P</kbd></button>
     <button id="edit" title="Change this scene's text">Edit text <kbd>E</kbd></button>
     <button id="next" title="Next scene"><kbd>→</kbd> →</button>
@@ -147,10 +173,25 @@ const app = {
 }
 const scene = () => app.scenes[app.index]
 
+let lastState = ''
 async function load () {
-  Object.assign(app, await (await fetch('/api/state')).json())
+  lastState = await (await fetch('/api/state')).text()
+  Object.assign(app, JSON.parse(lastState))
   render()
 }
+
+// What Claude says arrives while the page is idle.
+setInterval(async () => {
+  if (document.hidden || talking || ['counting', 'recording', 'processing', 'editing'].includes(app.phase)) return
+  const text = await (await fetch('/api/state')).text()
+  if (text === lastState) return
+  lastState = text
+  Object.assign(app, JSON.parse(text))
+  render()
+}, 1500)
+
+const awaiting = scene => scene.session.verdict?.ok && !scene.session.confirmed
+const hasSteps = scene => scene.beats.length > 0
 
 function setPhase (phase) {
   app.phase = phase
@@ -163,7 +204,9 @@ function render () {
   if (!current) return
   const issues = app.notes.filter(note => note.scene === current.id && note.kind !== 'fixed')
   const marked = new Set()
-  $('#text').innerHTML = current.text.split(/(\s+)/).map(token => {
+  $('#intent').textContent = current.intent || ''
+  $('#text').innerHTML = !current.text ? '<span class="hint">No text yet. Hold T and tell Claude what you want to say, ' +
+    'or just record it in your own words.</span>' : current.text.split(/(\s+)/).map(token => {
     if (!token.trim()) return token
     const issue = issues.find(note => !marked.has(note) &&
       token.toLowerCase().replace(/^\W+/, '').startsWith(note.cue.toLowerCase()))
@@ -173,25 +216,33 @@ function render () {
   }).join('')
   if (app.phase !== 'recording') scrollText(-1)
   $('#text').classList.toggle('dim', app.phase === 'counting')
+  renderBoard(current)
 
   $('#scenes').innerHTML = app.scenes.map((s, i) => {
     const issue = app.notes.some(note => note.scene === s.id && ['late', 'missing'].includes(note.kind))
+    const unconfirmed = s.status === 'recorded' && hasSteps(s) && !s.session.confirmed
     return `<button data-index="${i}" class="${i === app.index ? 'current' : ''}">` +
-      `<i class="${s.status}${issue ? ' issue' : ''}"></i>${escape(s.id)}</button>`
+      `<i class="${s.status}${issue || unconfirmed ? ' issue' : ''}"></i>${escape(s.id)}</button>`
   }).join('')
 
-  const label = { kokoro: 'not recorded yet', recorded: `recorded, ${current.length?.toFixed(1)}s`,
+  const cues = !hasSteps(current) || current.status !== 'recorded' ? ''
+    : current.session.confirmed ? ' · cues set' : ' · cues not confirmed yet'
+  const label = { kokoro: `not recorded yet${current.text ? `, about ${current.estimate}s` : ''}`,
+    recorded: `recorded, ${current.length?.toFixed(1)}s${cues}`,
     stale: 'text changed since this take: record it again' }[current.status]
   $('#rec-label').textContent = {
     counting: 'get ready…', recording: 'recording: space to stop, Esc to discard', processing: 'listening back…'
   }[app.phase] || `${app.index + 1} / ${app.scenes.length} · ${current.id} · ${label}`
 
   $('#record-label').textContent = { counting: 'Cancel', recording: 'Stop', processing: 'Working…' }[app.phase] ||
-    (current.status === 'kokoro' ? 'Record' : 'Retake')
+    (awaiting(current) ? 'Confirm cues' : current.status === 'kokoro' ? 'Record' : 'Retake')
   const busy = ['counting', 'recording', 'processing'].includes(app.phase)
   $('#record').disabled = app.phase === 'processing' || app.phase === 'editing' || !app.stream
-  for (const id of ['#prev', '#next', '#edit', '#done', '#camera', '#mic']) $(id).disabled = busy
+  for (const id of ['#prev', '#next', '#edit', '#done', '#camera', '#mic']) { if ($(id)) $(id).disabled = busy } // no camera without a face
   $('#play').disabled = busy || current.status === 'kokoro'
+  $('#retake').hidden = !awaiting(current) // otherwise the main button already says Retake
+  $('#retake').disabled = busy || app.phase === 'editing' || !app.stream
+  $('#talk').disabled = busy || app.phase === 'editing' || !app.stream
   $('#prev').disabled ||= app.index === 0
   $('#next').disabled ||= app.index === app.scenes.length - 1
   $('#edit').firstChild.textContent = app.phase === 'editing' ? 'Save text ' : 'Edit text '
@@ -200,8 +251,24 @@ function render () {
 
 function renderResult (current) {
   if (app.phase === 'processing') { $('#result').innerHTML = '<div class="note">Transcribing and checking the timing…</div>'; return }
-  const notes = app.notes.filter(note => note.scene === current.id || note.scene === null)
+  const notes = app.notes.filter(note => (note.scene === current.id || note.scene === null) && note.kind !== 'unplaced')
   const parts = []
+  const session = current.session
+  for (const entry of session.log.slice(-4)) {
+    parts.push(`<div class="note chat ${entry.role}"><b>${entry.role === 'you' ? 'You' : 'Claude'}:</b> ${escape(entry.text)}</div>`)
+  }
+  if (session.pending) {
+    parts.push(`<div class="note">Claude is ${session.pending === 'take' ? 'checking the cues against the steps' : 'on it'}…</div>`)
+  }
+  if (session.confirmed) {
+    parts.push('<div class="note good">Cues confirmed.</div>')
+  } else if (session.verdict?.ok) {
+    const words = current.beats.map(beat => `<li>${escape(beat.description || beat.name)} → “${escape(session.verdict.map[beat.name]?.word || '')}”</li>`)
+    parts.push(`<div class="note good">${escape(session.verdict.summary || 'The words fit the steps.')}<ul>${words.join('')}</ul>` +
+      'Space confirms; R records it again; hold T to ask for a change.</div>')
+  } else if (session.verdict) {
+    parts.push(`<div class="note late">The words don't fit the steps yet:<ul>${session.verdict.problems.map(p => `<li>${escape(p)}</li>`).join('')}</ul></div>`)
+  }
   if (app.result?.error) parts.push(`<div class="note error">${escape(app.result.error)}</div>`)
   if (app.result?.scene === current.id) {
     for (const move of app.result.moves || []) {
@@ -209,7 +276,7 @@ function renderResult (current) {
     }
   }
   for (const note of notes) parts.push(`<div class="note ${note.kind}">${describe(note)}</div>`)
-  if (current.status !== 'kokoro' && !notes.some(note => note.kind !== 'fixed')) {
+  if (current.status !== 'kokoro' && !hasSteps(current) && !notes.some(note => note.kind !== 'fixed')) {
     parts.push(app.takes
       ? '<div class="note good">The timing fits the recorded browser actions.</div>'
       : '<div class="note">No browser takes yet, so the timing is not checked.</div>')
@@ -218,6 +285,19 @@ function renderResult (current) {
     parts.push(`<div class="note heard">Heard: “${escape(app.result.transcript)}”</div>`)
   }
   $('#result').innerHTML = parts.join('')
+}
+
+let boardKey = ''
+function renderBoard (current) {
+  const key = JSON.stringify([current.id, current.beats])
+  if (key === boardKey) return
+  boardKey = key
+  const board = $('#board')
+  board.classList.toggle('has', current.beats.length > 0)
+  board.innerHTML = current.beats.map((beat, i) =>
+    `<div class="beat"><div class="shot">${beat.image ? `<img src="${beat.image}" alt="">` : ''}` +
+    (beat.pointer ? `<i class="dot" style="left:${beat.pointer[0] * 100}%;top:${beat.pointer[1] * 100}%"></i>` : '') +
+    `<span class="num">${i + 1}</span></div><b>${escape(beat.description || beat.name)}</b> · ${beat.seconds}s</div>`).join('')
 }
 
 function describe (note) {
@@ -433,6 +513,7 @@ function go (index) {
   app.result = null
   app.audio?.pause()
   render()
+  fetch(`/api/focus/${encodeURIComponent(scene().id)}`, { method: 'POST' })
 }
 
 function toggleFullscreen () {
@@ -440,19 +521,70 @@ function toggleFullscreen () {
   else document.documentElement.requestFullscreen()
 }
 
+function startTake () {
+  // Browsers allow full screen only in answer to a click or key press, so the first take asks for it.
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {})
+  record()
+}
+
 function primary () {
   if (app.phase === 'counting') discard()
   else if (app.phase === 'recording') stop()
   else if (app.phase === 'idle' && app.stream) {
-    // Browsers allow full screen only in answer to a click or key press, so the first take asks for it.
-    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {})
-    record()
+    if (awaiting(scene())) confirmCues()
+    else startTake()
   }
+}
+
+async function confirmCues () {
+  const response = await fetch(`/api/confirm/${encodeURIComponent(scene().id)}`, { method: 'POST' })
+  if (response.ok) {
+    lastState = JSON.stringify(await response.json())
+    Object.assign(app, JSON.parse(lastState))
+    go(app.index + 1)
+  } else {
+    app.result = { error: (await response.json()).error }
+    render()
+  }
+}
+
+// -- talking to Claude: hold the key, say what to change in the text or how it should sound ------
+
+let talking = null
+
+function startTalking () {
+  if (talking || !app.stream || app.phase !== 'idle') return
+  const recorder = new MediaRecorder(new MediaStream(app.stream.getAudioTracks()), { mimeType: 'audio/webm;codecs=opus' })
+  talking = { recorder, chunks: [], id: scene().id }
+  recorder.ondataavailable = event => talking.chunks.push(event.data)
+  recorder.start()
+  $('#talk').classList.add('on')
+  $('#rec-label').textContent = 'listening to you, Claude hears this when you let go…'
+}
+
+function stopTalking () {
+  if (!talking) return
+  const { recorder, chunks, id } = talking
+  $('#talk').classList.remove('on')
+  recorder.onstop = async () => {
+    const blob = new Blob(chunks, { type: recorder.mimeType })
+    talking = null
+    if (blob.size > 4000) { // a tap is not an instruction
+      const response = await fetch(`/api/instruct/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: blob })
+      const reply = await response.json()
+      app.result = reply.error ? { error: reply.error } : null
+    }
+    await load()
+  }
+  recorder.stop()
 }
 
 // A focused button would also fire on the Space shortcut, so buttons never take focus.
 document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault() })
 $('#record').onclick = primary
+$('#retake').onclick = () => { if (app.phase === 'idle' && app.stream) startTake() }
+$('#talk').onmousedown = startTalking
+$('#talk').onmouseup = $('#talk').onmouseleave = stopTalking
 $('#play').onclick = play
 $('#fullscreen').onclick = toggleFullscreen
 $('#smaller').onclick = () => resizeText(-1)
@@ -483,6 +615,7 @@ document.addEventListener('keydown', event => {
     return
   }
   if (event.target.tagName === 'SELECT') return
+  if (event.key.toLowerCase() === 't' && !event.repeat) { startTalking(); return }
   // These work during a take too.
   if (event.code === 'Space') { event.preventDefault(); primary() }
   else if (event.key === 'Escape' && (app.phase === 'counting' || app.phase === 'recording')) discard()
@@ -495,8 +628,11 @@ document.addEventListener('keydown', event => {
   if (event.key === 'ArrowRight') go(app.index + 1)
   else if (event.key === 'ArrowLeft') go(app.index - 1)
   else if (event.key.toLowerCase() === 'p' && scene().status !== 'kokoro') play()
+  else if (event.key.toLowerCase() === 'r' && scene().status !== 'kokoro' && app.stream) startTake()
   else if (event.key.toLowerCase() === 'e') { event.preventDefault(); toggleEdit() }
 })
+
+document.addEventListener('keyup', event => { if (event.key.toLowerCase() === 't') stopTalking() })
 
 load().then(() => {
   if (!app.face) {
@@ -506,6 +642,7 @@ load().then(() => {
     $('#camera').remove()
   }
   startMedia()
+  fetch(`/api/focus/${encodeURIComponent(scene().id)}`, { method: 'POST' })
 })
 </script>
 </body>

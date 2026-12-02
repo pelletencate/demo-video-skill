@@ -6,18 +6,24 @@ Import it from a scenario script:
     sys.path.insert(0, os.environ["SCRIPTS"])
     from recorder import Demo
 
-    demo = Demo(workdir="/path/to/demo")          # holds tts/<scene>.wav and tts/<scene>.words.json
+    demo = Demo(workdir="/path/to/demo")          # a narration (tts/<scene>.wav, .words.json) is not needed yet
     demo.viewport(1440, 900)
     demo.prime("http://localhost:3000/reports")     # load twice: clears login flashes before recording
     with demo.take("desktop") as take:
         with take.scene("01_intro") as s:
-            s.at("report")                          # wait until the narrator says "report..."
+            s.beat("open_report", "click the Report card")   # a step of the scene; no words yet
             demo.click("a[href*='report']")
+
+A beat is one step of a scene: s.beat(name, description) before the actions that do it. The narration does not have
+to exist when it is recorded. Which word of the narration the step waits for is decided later, in cues.json
+(timing.place_beats), and assemble.py freezes the frame at the step until the narration reaches that word. While a
+take runs, every beat is also written to storyboard.json with a screenshot and where the pointer ended up, which the
+teleprompter shows to the person narrating. s.at("word") still cues a step to a word of an existing script.
 
 Modes, picked by environment variable:
 - untimed (default): actions run back to back while recording. Each cue is logged as a hold point in
   <take>.holds.json, and assemble.py freezes the frame there until the narration reaches the cue word.
-- DEMO_TIMED=1: sleeps until each cue word while recording and writes <take>.timeline.json
+- DEMO_TIMED=1 (needs a narration, and a word placed on every beat): sleeps until each cue word while recording and writes <take>.timeline.json
   (scene -> start seconds). For pages that animate while idle, where a frozen frame would show.
 """
 import json
@@ -26,6 +32,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import timing
 from timing import cue_time, load_cues, narration_length
 
 PAUSE_AFTER_SCENE = 1.2   # breathing room after each scene's narration ends
@@ -73,18 +80,33 @@ class Scene:
     def __init__(self, take, scene_id):
         self.take, self.id = take, scene_id
         tts = take.demo.workdir / "tts"
-        self.words = json.loads((tts / f"{scene_id}.words.json").read_text())
-        self.length = narration_length(tts / f"{scene_id}.wav")
+        has_narration = (tts / f"{scene_id}.words.json").exists() and (tts / f"{scene_id}.wav").exists()
+        self.words = json.loads((tts / f"{scene_id}.words.json").read_text()) if has_narration else None
+        self.length = narration_length(tts / f"{scene_id}.wav") if has_narration else None
 
     def __enter__(self):
         self.t0 = time.monotonic()
         self.take.timeline[self.id] = self.take.video_time()
         self.take.holds.append({"scene": self.id, "start": self.take.video_time()})
+        self.take.open_scene(self.id)
         return self
 
     def cue_time(self, word, nth=0):
         """Seconds into the scene at which the narrator starts the nth word beginning with `word`."""
         return cue_time(self.words, word, nth, self.id)
+
+    def beat(self, name, description="", offset=0.0):
+        """Marks the step of the scene that the actions after this call do, and holds the frame here until the
+        narration reaches the word placed on `name`. `description` is for the person narrating, in plain words:
+        "click the Filters button". Calling it again with the same name, as the menu helpers do, adds no step."""
+        self.take.open_beat(self.id, name, description)
+        seconds = None
+        if TIMED:
+            cue = load_cues(self.take.demo.workdir).get(self.id, {}).get(name)
+            if cue is None or self.words is None:
+                raise BrowserError(f"{self.id}: DEMO_TIMED needs a narration with a word placed on the beat {name!r}")
+            seconds = cue_time(self.words, cue["word"], cue.get("nth", 0), self.id) + cue.get("offset", 0.0) + offset
+        self._hold(seconds, beat=name, **({"offset": offset} if offset else {}))
 
     def at(self, word, offset=0.0, nth=0):
         """Waits until the narration reaches the nth word starting with `word` (punctuation is its own token). A cue
@@ -94,11 +116,12 @@ class Scene:
         if moved:
             cue = {"word": moved["word"], "nth": moved["nth"], "asked": cue}
             offset = moved.get("offset", offset)
-        self._hold(self.cue_time(cue["word"], cue["nth"]) + offset, cue={**cue, "offset": offset})
+        seconds = self.cue_time(cue["word"], cue["nth"]) + offset if self.words else None
+        self._hold(seconds, cue={**cue, "offset": offset})
 
     def until(self, seconds):
-        """Lets the narration reach `seconds` into the scene. Prefer `at`: a hold on a cue word survives a new voice,
-        while this one only keeps its place relative to the narration's length."""
+        """Lets the narration reach `seconds` into the scene. Prefer `beat` or `at`: a hold on a cue word survives a
+        new voice, while this one only keeps its place relative to the narration's length."""
         self._hold(seconds, length=self.length)
 
     def _hold(self, seconds, **ref):
@@ -106,7 +129,12 @@ class Scene:
         narration as it is then."""
         if not TIMED:
             time.sleep(PAINT_SETTLE)
-            self.take.holds.append({"scene": self.id, "at": self.take.video_time(), "until": seconds, **ref})
+            hold = {"scene": self.id, "at": self.take.video_time(), **ref}
+            if seconds is not None:
+                hold["until"] = seconds
+            self.take.holds.append(hold)
+            return
+        if seconds is None:
             return
         delay = self.t0 + LEAD + seconds - time.monotonic()
         if delay > 0:
@@ -114,14 +142,17 @@ class Scene:
 
     def __exit__(self, exc_type, *_):
         if exc_type is None:
-            self._hold(self.length + PAUSE_AFTER_SCENE, end=PAUSE_AFTER_SCENE)
+            self.take.close_beat()
+            self._hold(self.length + PAUSE_AFTER_SCENE if self.length else None, end=PAUSE_AFTER_SCENE)
 
 
 class Take:
     def __init__(self, demo, name):
         self.demo, self.name, self.timeline, self.holds = demo, name, {}, []
+        self.board, self.beat_now = timing.storyboard(demo.workdir), None
 
     def __enter__(self):
+        self.demo.recording = self
         ab("record", "start", self.demo.workdir / f"{self.name}.mp4", "--cursor", attempts=1)
         self.start = time.monotonic()
         if not TIMED:
@@ -151,7 +182,47 @@ class Take:
     def scene(self, scene_id):
         return Scene(self, scene_id)
 
+    # -- the storyboard: what each step of each scene does, for the person narrating it ---------
+
+    def open_scene(self, scene_id):
+        self.board[scene_id] = {"take": self.name, "beats": []}
+
+    def open_beat(self, scene_id, name, description):
+        if TIMED:
+            return
+        if self.beat_now and (self.beat_now["scene"], self.beat_now["name"]) == (scene_id, name):
+            self.beat_now["description"] = self.beat_now["description"] or description
+            return
+        self.close_beat()
+        self.beat_now = {"scene": scene_id, "name": name, "description": description, "t0": self.video_time(),
+                         "actions": []}
+
+    def act(self, kind, target, point=None):
+        """Notes an action of the open beat; `point` is where the pointer is afterwards, as fractions of the page."""
+        if self.beat_now:
+            self.beat_now["actions"].append({"kind": kind, "target": target, **({"point": point} if point else {})})
+
+    def close_beat(self):
+        """Ends the open beat with a screenshot of how the page looks once its actions are done."""
+        beat, self.beat_now = self.beat_now, None
+        if not beat:
+            return
+        beats = self.board[beat["scene"]]["beats"]
+        image = Path("storyboard") / beat["scene"] / f"{len(beats) + 1:02d}-{beat['name']}.png"
+        (self.demo.workdir / image).parent.mkdir(parents=True, exist_ok=True)
+        ab("screenshot", self.demo.workdir / image, check=False)
+        points = [action["point"] for action in beat["actions"] if "point" in action]
+        beats.append({"name": beat["name"], "description": beat["description"], "take": self.name,
+                      "seconds": round(self.video_time() - beat["t0"], 1), "actions": beat["actions"],
+                      "image": str(image) if (self.demo.workdir / image).exists() else None,
+                      "pointer": points[-1] if points else None})
+        path = self.demo.workdir / "storyboard.json"
+        path.with_suffix(".tmp").write_text(json.dumps(self.board, indent=1))
+        os.replace(path.with_suffix(".tmp"), path)  # the teleprompter reads it while the take runs
+
     def __exit__(self, exc_type, *_):
+        self.close_beat()
+        self.demo.recording = None
         if not TIMED and exc_type is None:
             self.sync.append(self.flash())
         time.sleep(0.5)
@@ -171,6 +242,7 @@ class Take:
 class Demo:
     def __init__(self, workdir):
         self.workdir = Path(workdir)
+        self.recording, self.pointer, self.size = None, None, (1440, 900)
 
     def take(self, name):
         return Take(self, name)
@@ -178,7 +250,15 @@ class Demo:
     # -- page ---------------------------------------------------------------------------------
 
     def viewport(self, width, height):
+        self.size = (width, height)
         ab("set", "viewport", width, height)
+
+    def _act(self, kind, target=None):
+        """Tells the open beat of the take what was just done, and where the pointer is now."""
+        if self.recording:
+            point = [round(self.pointer[0] / self.size[0], 3), round(self.pointer[1] / self.size[1], 3)] \
+                if self.pointer else None
+            self.recording.act(kind, target, point)
 
     def open(self, url, settle=1.5):
         ab("open", url)
@@ -199,6 +279,7 @@ class Demo:
     def click(self, selector):
         self.glide_to(selector)
         ab("click", selector)
+        self._act("click", selector)
 
     def click_role(self, role, name, exact=False):
         """Clicks by accessible name. The pointer jumps here, as agent-browser gives no position for a role; prefer a
@@ -208,22 +289,29 @@ class Demo:
     def hover(self, selector, check=True):
         if self.glide_to(selector, check=check):
             ab("hover", selector, check=check)
+            self._act("hover", selector)
 
     def move(self, x, y, duration=GLIDE_MS):
+        self._move(x, y, duration)
+        self._act("move")
+
+    def _move(self, x, y, duration=GLIDE_MS):
         ab("mouse", "move", x, y, "--duration", duration, "--steps", max(2, min(240, duration // 40)))
+        self.pointer = (x, y)
 
     def glide_to(self, selector, check=True):
         """Glides the pointer to the middle of `selector`. Returns False when it isn't on the page and check is off."""
         box = ab("get", "box", selector, check=check)
         if not box:
             return False
-        self.move(round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2))
+        self._move(round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2))
         return True
 
     def scroll(self, pixels, duration=SCROLL_MS):
         """Scrolls with an eased animation and waits until the page is still. A mouse wheel jumps, or starts
         half-way through its own animation."""
         ab("eval", _SMOOTH_SCROLL_JS % {"pixels": pixels, "duration": duration})
+        self._act("scroll")
         time.sleep(duration / 1000)
         last = None
         for _ in range(30):
@@ -239,21 +327,23 @@ class Demo:
         ab("fill", selector, "")
         if text:
             ab("keyboard", "type", text, attempts=1)  # a retry would type the text twice
+        self._act("type", selector)
         time.sleep(settle)
 
     # -- menus: give the viewer time to read the list -----------------------------------------
 
-    def pick(self, open_trigger, option, settle=2.0, scene=None, cue=None):
+    def pick(self, open_trigger, option, settle=2.0, scene=None, cue=None, beat=None, describe=""):
         """Opens a custom (HTML) menu, dwells on it, rests the pointer on `option`, then clicks it.
 
         `open_trigger` is a CSS selector or a callable. `option` is a CSS selector or a
         (role, accessible name) pair, e.g.
         demo.pick(lambda: demo.click_role("button", "Month", exact=True), ("button", "Sep 2026")).
-        With `scene` and `cue`, the pointer reaches the option as the narrator says `cue`.
+        With `scene` and `cue` (a word of the script) or `beat` (a step of the scene, with `describe` for the
+        narrator), the pointer reaches the option as the narrator gets there.
         """
-        self._before_cue(scene, cue, MENU_OPEN_DWELL)
+        self._before_cue(scene, cue, MENU_OPEN_DWELL, beat, describe)
         self._do(open_trigger)
-        self._dwell_until_cue(scene, cue)
+        self._dwell_until_cue(scene, cue, beat)
         if isinstance(option, tuple):
             role, name = option
             ab("find", "role", role, "hover", "--name", name, "--exact")
@@ -265,17 +355,17 @@ class Demo:
             self.click(option)
         time.sleep(AFTER_PICK_DWELL + settle)
 
-    def pick_native(self, select, label, settle=2.0, scene=None, cue=None):
+    def pick_native(self, select, label, settle=2.0, scene=None, cue=None, beat=None, describe=""):
         """Chooses `label` in a native <select>, showing its options first.
 
         A headless recording never draws a native select's popup, so this draws a stand-in list
         from the select's real options under it, rests the pointer on `label`, then selects it.
         """
-        self._before_cue(scene, cue, MENU_OPEN_DWELL + 0.4)
+        self._before_cue(scene, cue, MENU_OPEN_DWELL + 0.4, beat, describe)
         self.hover(select)
         time.sleep(0.4)
         ab("eval", _NATIVE_MENU_JS % {"select": json.dumps(select), "label": json.dumps(label)})
-        self._dwell_until_cue(scene, cue)
+        self._dwell_until_cue(scene, cue, beat)
         self.hover(f"#__demo_select [data-label={json.dumps(label)}]")
         time.sleep(OPTION_HOVER_DWELL)
         ab("eval", "document.getElementById('__demo_select')?.remove()")
@@ -283,9 +373,11 @@ class Demo:
         time.sleep(settle)
 
     @staticmethod
-    def _before_cue(scene, cue, lead):
-        """Waits until `lead` seconds before the narrator says `cue`, so the menu is open by then."""
-        if cue:
+    def _before_cue(scene, cue, lead, beat=None, describe=""):
+        """Waits until `lead` seconds before the narrator gets to `cue` or `beat`, so the menu is open by then."""
+        if beat:
+            scene.beat(beat, describe, offset=-lead)
+        elif cue:
             hit = scene.cue_time(cue)
             late = time.monotonic() - (scene.t0 + LEAD + hit - lead)
             if TIMED and late > 0.1:
@@ -293,8 +385,10 @@ class Demo:
             scene.at(cue, offset=-lead)
 
     @staticmethod
-    def _dwell_until_cue(scene, cue):
-        if cue:
+    def _dwell_until_cue(scene, cue, beat=None):
+        if beat:
+            scene.beat(beat)
+        elif cue:
             scene.at(cue)
         else:
             time.sleep(MENU_OPEN_DWELL)

@@ -2,11 +2,15 @@
 
 Shared by recorder.py (on the system Python, so standard library only), assemble.py and teleprompter.py.
 A take's holds.json names each cue by its word, so a re-rendered or re-recorded narration moves every hold with it.
-When a scene's text is edited, follow_edit moves its cues to the matching words of the new text, in the takes'
-holds.json and in cues.json, which maps a cue as the scenario asks for it to where it is now.
+A scenario names its cues in one of two ways. A *beat* (s.beat("open_filters", "click the Filters button")) is a step
+of the scene with no word attached; cues.json maps it to a word of the narration once there is a narration, and
+place_beats writes that map. A *cue word* (s.at("Filters")) is tied to the written script. When a scene's text is
+edited, follow_edit moves its cue words to the matching words of the new text, in the takes' holds.json and in
+cues.json.
 """
 import difflib
 import json
+import re
 import subprocess
 import wave
 from pathlib import Path
@@ -102,6 +106,63 @@ def follow_edit(workdir, scene, old_text, new_text):
     return moves
 
 
+def storyboard(workdir):
+    """{scene: {"beats": [{"name", "description", "seconds", "image", "pointer", "actions", "take"}, ...]}}, written by
+    recorder.py as a take runs; the beats of a scene are in the order they happen."""
+    path = Path(workdir) / "storyboard.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    return {}
+
+
+def beat_names(workdir, scene):
+    return [beat["name"] for beat in storyboard(workdir).get(scene, {}).get("beats", [])]
+
+
+def estimate_seconds(text):
+    """A guess at how long a person takes to say `text`: 150 words a minute, and a breath at each sentence end."""
+    return len(text.split()) / 2.5 + 0.35 * len(re.findall(r"[.?!]", text))
+
+
+def beat_times(workdir, scene, mapping):
+    """{beat: seconds into the narration of `scene`} for `mapping`, {beat: {"word", "nth"[, "offset"]}}.
+
+    Every beat of the scene needs a word, and the words must come in the order the beats happen. Raises ValueError,
+    saying what is wrong, otherwise.
+    """
+    workdir = Path(workdir)
+    words = json.loads((workdir / "tts" / f"{scene}.words.json").read_text())
+    order = beat_names(workdir, scene)
+    times = []
+    for name in order:
+        cue = mapping.get(name)
+        if cue is None:
+            raise ValueError(f"no word is placed on the beat {name!r}")
+        times.append(cue_time(words, cue["word"], cue.get("nth", 0), scene) + cue.get("offset", 0.0))
+    for name, before, after in zip(order[1:], times, times[1:]):
+        if after < before:
+            raise ValueError(f"the beat {name!r} is placed before the beat that happens ahead of it")
+    return {name: round(time, 2) for name, time in zip(order, times)}
+
+
+def place_beats(workdir, scene, mapping):
+    """Writes the words of `scene`'s narration that its beats wait for (see beat_times); nothing if it raises."""
+    times = beat_times(workdir, scene, mapping)
+    cues = load_cues(workdir)
+    cues.setdefault(scene, {}).update({name: {key: value for key, value in mapping[name].items()
+                                              if key in ("word", "nth", "offset")} for name in times})
+    (Path(workdir) / "cues.json").write_text(json.dumps(cues, indent=1, ensure_ascii=False))
+    return times
+
+
+def forget_beats(workdir, scene):
+    """Drops the words placed on `scene`'s beats, for a scene whose narration is about to be replaced."""
+    cues = load_cues(workdir)
+    for name in beat_names(workdir, scene):
+        cues.get(scene, {}).pop(name, None)
+    (Path(workdir) / "cues.json").write_text(json.dumps(cues, indent=1, ensure_ascii=False))
+
+
 def narration_length(wav):
     with wave.open(str(wav)) as audio:
         return audio.getnframes() / audio.getframerate()
@@ -109,14 +170,21 @@ def narration_length(wav):
 
 def load_narration(workdir):
     """{scene: {"words": [...], "length": seconds}} for every scene whose narration is rendered or recorded."""
-    tts = Path(workdir) / "tts"
-    return {wav.stem: {"words": json.loads(wav.with_suffix(".words.json").read_text()), "length": narration_length(wav)}
+    tts, cues = Path(workdir) / "tts", load_cues(workdir)
+    return {wav.stem: {"words": json.loads(wav.with_suffix(".words.json").read_text()), "length": narration_length(wav),
+                       "cues": cues.get(wav.stem, {})}
             for wav in sorted(tts.glob("*.wav")) if wav.with_suffix(".words.json").exists()}
 
 
 def hold_seconds(hold, narration):
     """Seconds into its scene's narration at which a logged hold point ends."""
     scene = narration[hold["scene"]]
+    if "beat" in hold:
+        cue = scene["cues"].get(hold["beat"])
+        if cue is None:
+            raise ValueError(f"{hold['scene']}: no word of the narration is placed on the beat {hold['beat']!r}")
+        return (cue_time(scene["words"], cue["word"], cue.get("nth", 0), hold["scene"]) + cue.get("offset", 0.0)
+                + hold.get("offset", 0.0))
     if "cue" in hold:
         cue = hold["cue"]
         return cue_time(scene["words"], cue["word"], cue.get("nth", 0), hold["scene"]) + cue.get("offset", 0.0)
@@ -128,6 +196,8 @@ def hold_seconds(hold, narration):
 
 
 def hold_label(hold):
+    if "beat" in hold:
+        return hold["beat"]
     if "cue" in hold:
         return hold["cue"]["word"]
     if "end" in hold:
@@ -174,8 +244,9 @@ def plan(take, src, log, narration, strict=True):
       segments: [[first_frame, end_frame, hold_frames, speed], ...]
       timeline: {scene: start seconds in the stretched take}
       pauses:   {scene: [[seconds into the original narration, seconds of silence], ...]}
-      notes:    [{"scene", "cue", "kind": "fixed"|"late"|"missing", "seconds"}, ...]
-    With strict off, a cue word missing from the narration becomes a note instead of an error.
+      notes:    [{"scene", "cue", "kind": "fixed"|"late"|"missing"|"unplaced", "seconds"}, ...]
+    With strict off, a cue word missing from the narration ("missing"), or a beat with no word placed on it yet
+    ("unplaced"), becomes a note instead of an error.
     """
     runs = flashes(src)
     if len(runs) < 2:
@@ -209,7 +280,8 @@ def plan(take, src, log, narration, strict=True):
         except ValueError:
             if strict:
                 raise
-            notes.append({"scene": scene, "cue": hold_label(hold), "kind": "missing", "seconds": 0.0})
+            kind = "unplaced" if "beat" in hold else "missing"
+            notes.append({"scene": scene, "cue": hold_label(hold), "kind": kind, "seconds": 0.0})
             continue
 
         def needed():
@@ -251,13 +323,15 @@ def plan(take, src, log, narration, strict=True):
 
 
 def check(workdir):
-    """Notes from planning every untimed take in `workdir` against the narration as it is now."""
+    """Notes from planning every untimed take in `workdir` against the narration as it is now, for the scenes
+    that have one."""
     workdir = Path(workdir)
     narration = load_narration(workdir)
     notes = []
     for holds in sorted(workdir.glob("*.holds.json")):
         take = holds.name.removesuffix(".holds.json")
         log = json.loads(holds.read_text())
-        if all(hold["scene"] in narration for hold in log["holds"]):
-            notes += plan(take, workdir / f"{take}.mp4", log, narration, strict=False)["notes"]
+        narrated = [hold for hold in log["holds"] if hold["scene"] in narration]
+        if narrated:  # the scenes without a narration yet play straight through
+            notes += plan(take, workdir / f"{take}.mp4", {**log, "holds": narrated}, narration, strict=False)["notes"]
     return notes

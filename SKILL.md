@@ -7,7 +7,7 @@ description: Produce a narrated, subtitled screen-recorded demo video of a web a
 
 Turns a feature into a short video: real interactions in a real browser, a voiceover that explains what is on screen, and subtitles. Everything runs locally: agent-browser records, Kokoro speaks (or the user does, on a teleprompter, with faster-whisper finding each word), ffmpeg and Pillow assemble.
 
-The one idea that makes it work: **the narration is the clock.** Render the voiceover first, measure every scene, and cue each browser action to the word that talks about it. Never time narration to a recording; a recording's pace drifts, a WAV's doesn't. The recording itself doesn't wait for the narration: actions run back to back, and assembly freezes the frame wherever the narration needs more time. Holds are stored by cue word and resolved at assembly, so the voice can change after the browser is recorded: build the video on Kokoro, then swap in the user's own voice and re-assemble.
+The one idea that makes it work: **the narration is the clock, and the scenario names its steps, not words.** The scenario marks each step of a scene as a *beat* (`s.beat("open_filters", "click the Filters button")`) and records without waiting for anyone: actions run back to back, and assembly freezes the frame wherever the narration needs more time. Which word of the narration a beat waits for is decided afterwards, once there is a narration, and kept in `cues.json`. So the browser can be recorded while the voiceover is still being written, and the voice can change without recording the browser again. Never time narration to a recording; a recording's pace drifts, a WAV's doesn't.
 
 ## Tools
 
@@ -29,7 +29,7 @@ Read the branch diff, the plan or PR description and the feature's user-facing c
 
 Pick a protagonist (a fictional business that would really use the feature) and a question the feature answers for them. A demo that walks one concrete scenario from question to answer beats a tour of every control.
 
-Ask the user only what changes the video: audience (customers or the team) and target length. **Always ask who narrates, as its own question**: a Kokoro voice, or the user themselves on the teleprompter (step 7), with their face in a bubble or voice only. Defaults: customers, ~3 minutes, `af_heart`. Their own voice needs them at their computer, so it is never the default, and a subagent or a run without check-ins uses Kokoro. Skip the questions they have already answered or made moot — someone who asked for the whole thing end to end without check-ins, or who is clearly not around to answer, gets the defaults and no script review.
+Ask the user only what changes the video: audience (customers or the team) and target length. **Always ask who narrates, as its own question**: a Kokoro voice, or the user themselves on the teleprompter (step 6), with their face in a bubble or voice only. Defaults: customers, ~3 minutes, `af_heart`. Their own voice needs them at their computer, so it is never the default, and a subagent or a run without check-ins uses Kokoro. Skip the questions they have already answered or made moot — someone who asked for the whole thing end to end without check-ins, or who is clearly not around to answer, gets the defaults and no outline review.
 
 ### 2. Make demo data that tells the story
 
@@ -41,58 +41,65 @@ Empty or random data makes a feature look broken. Build data whose numbers make 
 - **Snapshot the empty schema** (e.g. `createdb -T`) so reseeding after a fix is a drop-and-copy, not a migration.
 - Then open the page and check every number you plan to mention.
 
-### 3. Write the script
+### 3. Outline the scenes
 
-Write `DEMO/scenes.json`: `[{"id": "01_intro", "text": "..."}, ...]`. One scene per idea, 10–15 scenes. Ids sort in playing order.
+Write `DEMO/scenes.json`: `[{"id": "01_intro", "intent": "…"}, …]`. One scene per idea, 10–15 scenes, ids sorted in playing order. The `intent` is one line: what is shown and the one claim the scene makes. There is no script yet; it is written scene by scene in step 6, with the user.
 
-- **Length:** Kokoro speaks at ~150 words per minute, and each scene adds ~1–3 s of actions and pauses. For 3 minutes, write about 450 words; 420 words came out at 2:40.
-- Say what the viewer is looking at, in the order they see it. Name a control by its type and its on-screen label: "the Filters button", 'the link that says "What's new"', never the bare label.
-- Write for the ear: short sentences. For Kokoro, spell out numbers where they read oddly ("twenty-five percent"); for a person narrating, write digits ("25%").
-- **Write the first draft the way a person would say it.** Read `references/script-style.md` before writing: it has before/after pairs from a script the narrator rewrote scene by scene (announce the topic, a signpost sentence per scene, behaviour not internals, "why" clauses, "Let's…" for actions). Fewer rewrites means fewer retakes.
-- Follow the project's vocabulary rules (glossaries, reserved words) in the narration as in code.
-- **Name what is on screen, when it is on screen.** Don't name a filter value, menu option or record before the viewer can see it ("everything Sam sold" while the staff list is still closed). Put the menu-opening words before the name, so the scenario can open the menu first and land the pointer on the option as it is spoken.
-- **Open by naming the feature and what it answers.** "Let's talk about the new Fulfilment report. It shows which orders shipped late and what each cost you." The first sentence must be one only this feature answers, so check the app's sibling features (other reports, other settings pages) before settling on it. Skip the rhetorical question and any line about the video itself.
+- **Open with the feature, and what it answers.** The first scene names the feature and the question only it answers; check the app's sibling features (other reports, other settings pages) before settling on it.
 - **Write for the stated audience.** A customer demo shows what they can do; an internal demo for marketing or account management also covers how it decides things, how to turn it on, its limits, and what to tell a customer who asks.
+- **Name what is on screen, when it is on screen.** A scene should not need a filter value, menu option or record before the viewer can see it: put the menu-opening beat before the one that picks from it.
 
-**Review the script with the user when the session is interactive** — they are at the keyboard and answering. Stop here before rendering audio and show a short outline (one line per scene: what is shown and the one claim it makes), plus any claims you are unsure of, with the full text below. Revise with them until they are happy. Changing a sentence later means re-rendering that scene and possibly re-cueing the scenario; with their own voice it also means re-reading it, so this is the cheapest moment to change the story. Skip the review when running as a subagent, or when the user asked for the whole thing without check-ins; then mention in the final report that the script is in `DEMO/scenes.json`.
+**Review the outline with the user when the session is interactive** — they are at the keyboard and answering. Show one line per scene plus any claims you are unsure of, and revise until they are happy; this is the cheapest moment to change the story. Skip the review when running as a subagent, or when the user asked for the whole thing without check-ins; then say in the final report that the outline is in `DEMO/scenes.json`.
 
-### 4. Render the voiceover
-
-```bash
-export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/narrate.py $DEMO
-```
-
-Writes `tts/<id>.wav` and `tts/<id>.words.json` with per-word timestamps, and prints each scene's length. Do this even when the user will narrate: Kokoro's narration is the draft clock the scenario is cued and recorded against, and the timing check on the teleprompter needs those recorded takes. Re-render single scenes with `--only <id> ...`. Voices: `af_heart` (most natural US), `am_michael`, `bf_emma` (British). The first letter of the voice picks the language.
-
-### 5. Dry-run every interaction
+### 4. Dry-run every interaction
 
 Before recording, drive each step once with `agent-browser` and take a screenshot. This finds what will break on camera: wrong routes, elements covered by overlays, menus that submit on close, a layout that shifts when a badge appears. Snapshot refs (`@e12`) change on every page load, so use stable CSS selectors (ids, `dom_id`s, `name=`) in the scenario. Prefer them over `demo.click_role`: the helpers glide the pointer to a selector's element before acting, but agent-browser gives no position for a role, so a role click makes the pointer jump.
 
 Hide dev-only overlays (profilers, debug bars) and clear one-time flashes such as "Logged in as…" by loading the page twice before the take starts (`demo.prime(url)`).
 
-### 6. Write the scenario and record
+### 5. Write the scenario and record
 
-A scenario is a short Python script in `DEMO` using `SCRIPTS/recorder.py`. Start from `references/example_scenario.py`. Cue actions to words with `s.at("word")`, not `s.until(seconds)`: a cue word follows the narration when the voice changes, a number of seconds only scales with the scene's length. Punctuation is its own token, so cue `"October"` and not `"October,"`, and use `nth=` when a word appears twice. Cue on a control's on-screen label or a name from the data ("Regenerate", "Chef's"), not on a descriptive word of the draft ("tick", "hover", "the old rows"): a narrator rewrites the descriptions and keeps the labels.
+A scenario is a short Python script in `DEMO` using `SCRIPTS/recorder.py`. Start from `references/example_scenario.py`.
+
+**Name the steps.** Before the actions that do one thing the narration should point at, call `s.beat("open_filters", "click the Filters button")`. The name is a key in `cues.json`; the description is read by the person narrating and by you, on the teleprompter's storyboard, so write what the viewer will see happen, in plain words, in one line. A click and the result it shows, that one sentence will cover, are one beat. Beats come in the order of the story. A scene with no beats just plays through. The recorder writes each beat to `storyboard.json` with a screenshot and where the pointer ended up, as the take runs.
 
 **Move only through the helpers.** Raw `agent-browser` pointer commands teleport the pointer and a mouse wheel jumps the page, which reads as a cut on camera. `demo.move`, `demo.hover` and `demo.click` glide the pointer there and return once it has arrived; `demo.scroll` animates the scroll and returns once the page is still. So every motion is on the recording in full, before the next hold freezes a frame.
 
 **Let the viewer read every menu.** A list that opens and closes within a second shows nothing. Use the helpers, which dwell on the open list and rest the pointer on the option before choosing it:
 
 - `demo.pick(open_trigger, option_selector)` for custom HTML menus.
-- Pass `scene=s, cue="<word>"` to either helper to land the pointer on the option exactly when the narrator names it; the menu opens about two seconds before. That needs two seconds of narration before the cue word in the same scene, with no slow action in between — assembly prints `warning: … runs …s late` when it can't, and the fix is in the script ("The third choice in that menu splits it…" rather than "Or split it…") or in moving the slow action to the previous scene.
+- Pass `scene=s, beat="choose_listing", describe="choose Listing in the Group by menu"` to either helper to land the pointer on the option as the narrator gets to that beat; the menu opens about two seconds before. The narrator needs two seconds of words before that beat in the same scene, with no slow action in between: assembly prints `warning: … runs …s late` when there aren't, and the fix is in the words ("The third choice in that menu splits it…" rather than "Or split it…") or in moving the slow action to the previous scene.
 - `demo.pick_native(select_selector, label)` for a native `<select>`. A headless recording never draws a native select's popup, so this draws a stand-in list from the select's real options, points at the choice, then selects it.
 
 **One viewport per take.** A take whose viewport changes mid-recording comes out distorted. Record a phone segment as its own take (`demo.viewport(390, 844)`); assembly fits it onto a canvas. A short closing take after it returns to desktop.
 
-Record each take: `export SCRIPTS=… DEMO=…; python3 -I $DEMO/scenario.py desktop` (and `phone`, `outro`, …). Recording is untimed: `s.at()` and `s.until()` don't sleep but log a hold point, so the take runs only as long as its actions do (a 2-minute video records in under a minute) and a broken selector or a cue word missing from the narration fails within seconds. That makes a separate dry run unnecessary; iterate on takes directly. Each take writes `<take>.mp4` and `<take>.holds.json`; assembly freezes the frame at each hold point until the narration reaches its cue word. If a step fails mid-take, fix the scenario and re-run the whole take; the holds must come from a clean run.
+Record each take: `export SCRIPTS=… DEMO=…; python3 -I $DEMO/scenario.py desktop` (and `phone`, `outro`, …). Recording is untimed and needs no narration: `s.beat()` doesn't sleep but logs a hold point, so the take runs only as long as its actions do (a 2-minute video records in under a minute) and a broken selector fails within seconds. That makes a separate dry run unnecessary; iterate on takes directly. Each take writes `<take>.mp4` and `<take>.holds.json`; assembly freezes the frame at each hold point until the narration reaches the word placed on that beat. If a step fails mid-take, fix the scenario and re-run the whole take; the holds must come from a clean run. A beat that was renamed or removed loses its placed word, and its scene needs its cues checked again (step 6).
 
-Every action must leave the page settled before the next cue, since that last frame is what gets frozen: keep the `time.sleep` after a reload or a menu that submits, or a held frame shows a half-loaded page. Anything that runs on its own clock (a toast that fades, a spinner, a countdown) only advances while the scenario is acting, so a hold freezes it mid-way. To keep one off camera, settle until it has finished before the next cue, as `prime` does for login notices. To show one, such as a "Saved" toast appearing and fading, put a `time.sleep` after the action that covers the whole effect, so it plays out before the next hold. For a page that animates continuously while idle, record that take timed with `DEMO_TIMED=1`, which sleeps until each cue word while recording and writes `<take>.timeline.json` instead.
+**Run it while the voiceover is being made.** Start the take with `run_in_background` as soon as the scenario is written, and go on to step 6: the storyboard fills in scene by scene as it records, and a failure shows up while the user is still working on the first scenes. Fix and re-run without stopping the voiceover.
 
-### 7. Record the user's own voice (optional)
+Every action must leave the page settled before the next beat, since that last frame is what gets frozen: keep the `time.sleep` after a reload or a menu that submits, or a held frame shows a half-loaded page. Anything that runs on its own clock (a toast that fades, a spinner, a countdown) only advances while the scenario is acting, so a hold freezes it mid-way. To keep one off camera, settle until it has finished before the next beat, as `prime` does for login notices. To show one, such as a "Saved" toast appearing and fading, put a `time.sleep` after the action that covers the whole effect, so it plays out before the next hold. For a page that animates continuously while idle, record that take timed with `DEMO_TIMED=1`, which sleeps until each beat's word while recording (so it needs the narration and its placed words first) and writes `<take>.timeline.json` instead.
 
-Only when the user chose their own voice, after the takes are recorded. The script should be final by now (step 3).
+`s.at("word")` still cues an action to a word of an existing script, for a demo whose script is already written; prefer beats.
 
-#### 7a. The room
+### 6. The voiceover, scene by scene
+
+**Who narrates is always its own question, asked once, in interactive sessions:** the user's own voice (and face), or Kokoro. Either way each scene goes through the same loop: a script is proposed from the scene's intent and beats, the user shapes it, it is spoken, and the agent checks that the words fit the beats before the words they wait for are fixed in `cues.json`. A subagent, or a user who asked for no check-ins, gets Kokoro and the agent's own script.
+
+**Writing a proposal.** Read `references/script-style.md` first: it has before/after pairs from a script the narrator rewrote scene by scene. Base the text on the scene's `intent` and its beats (`bash python tp.py $DEMO beats <scene>` prints them with the storyboard's timings), say what the viewer is looking at in the order they see it, and let each beat's sentence come right where the action happens. Name a control by its type and its on-screen label ("the Filters button"). Follow the project's vocabulary rules (glossaries, reserved words) in the narration as in code. Length: a person speaks about 150 words a minute and each beat's actions take a second or two, so a scene's text is usually 40–80 words; the page shows an estimate.
+
+**Checking a script against the beats.** For each beat, in order, find the word of the narration where the viewer should start looking at what the beat does: the label or name it speaks ("Filters" in "the Filters button"), or the verb when the action is the point. The words must come in the same order as the beats, and the gap to the next beat's word should be at least about 0.6 × the earlier beat's `seconds` (assembly speeds a late action up to 1.5× and pauses the narration up to 0.7 s at a sentence or comma break; anything beyond that is reported late). If the words don't name a beat, or two beats are crammed into one phrase, say what to change ("say what the second click does before 'then'") instead of settling.
+
+#### 6a. Kokoro
+
+Put the user-approved proposals into `scenes.json` as `text` and render them:
+
+```bash
+export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/narrate.py $DEMO
+```
+
+It writes `tts/<id>.wav` and `tts/<id>.words.json` with per-word timestamps and prints each scene's length. Re-render single scenes with `--only <id> ...`. Voices: `af_heart` (most natural US), `am_michael`, `bf_emma` (British); the first letter picks the language. For Kokoro, spell numbers out where they read oddly ("twenty-five percent"). Then check each scene against its beats (`tp.py beats <scene>` shows the words with times) and place the words: `echo '{"open_filters": {"word": "Filters"}, …}' | python3 -I $SCRIPTS/tp.py $DEMO place <scene>`. It rejects a map with a missing beat, a word that isn't in the narration, or an order that doesn't match the beats.
+
+#### 6b. The room (own voice)
 
 A laptop mic at arm's length hears the room nearly as loud as the voice: a few resonances boom whenever the speaker's moving pitch lands on them. `room.py` keeps a profile per room (and mic) in `~/.config/demo-video/rooms/`, and the teleprompter tames each resonance in it with a band compressor that only cuts while that band sticks out. List the saved rooms first:
 
@@ -107,26 +114,34 @@ Ask the user, in one question: use one of those rooms (name them), measure this 
 3. `bash $SCRIPTS/python $SCRIPTS/room.py measure "<room>" --mic "<mic>" --phone "<phone>"`, with `run_in_background` when there is a phone: it waits until the phone's mic delivers sound (the phone asks to confirm), then plays a loud 8-second sweep at 85% of the system volume (`--volume` to change it; lower it for external speakers) and restores the volume. Warn them it is loud.
 4. It prints the resonances, reflections and decay it found. If the user has a tone generator and hears particular frequencies ring, record them: `room.py confirm "<room>" <Hz> <Hz> …`. Their ears count as strong evidence.
 
-#### 7b. Record
+#### 6c. Record (own voice)
 
 ```bash
 export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/teleprompter.py $DEMO --room "<room>"     # --no-face for voice only
 ```
 
-Run it with `run_in_background`: it opens the teleprompter in the user's default browser and exits when the user presses **Done**, which notifies you. Don't wait on it in the foreground. Tell the user, briefly:
+Run it with `run_in_background`: it opens the teleprompter in the user's default browser and exits when the user presses **Done**, which notifies you. Then watch what the user does, with Monitor on `python3 -I $SCRIPTS/tp.py $DEMO watch`, and answer each event with `tp.py` (its docstring lists the events and commands). Answer over `tp.py`, never by editing `scenes.json` while the page runs.
+
+- **`scene`**: the user opened a scene. If it has no text, send a proposal (`echo "…" | tp.py $DEMO proposal <scene> --message "…"`), and draft the next scene's too, so it is ready when they get there.
+- **`instruction`**: the user held T and spoke to you. They may ask for a change ("shorter", "less formal"), give an example ("say it like this: …"), or ask a question. Reply with a new `proposal` (the whole scene text) and a one-line `--message`, or a `message` for a question. They can also just record something else.
+- **`take`**: the user recorded. `text` is what they said, and it is now the scene's script; `words` has each word's time. Check it against `beats` (above) and send a `verdict`: `{"ok": true, "summary": "…", "map": {"<beat>": {"word": "Filters", "nth": 0}, …}}` when it fits, `{"ok": false, "problems": ["…"]}` when it doesn't, in the user's terms. Fix typos the speech recognizer made in the transcript only through a proposal the user will see. The page shows the verdict; the user confirms with Space (and the next scene opens), asks for a change with T, or records again with R.
+- **`confirmed`**: the words are in `cues.json`. Nothing to do. Run `tp.py confirm <scene>` yourself only when the user has told you aloud to ("looks good", "yes"), never on your own.
+
+Tell the user, briefly, before they start:
 
 - the text sits under the camera, so reading it looks like looking into the lens; line their face up in the circle, which is exactly what the bubble shows; pick the same mic as the room profile;
-- **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it); **Esc** discards; arrows move between scenes; **P** plays the processed take; **E** edits the text;
-- **-** and **+** change the text size; long text scrolls during a take at Kokoro's pace so the line being read stays near the top, with the line just read above it, and **[** and **]** slow that scrolling down or speed it up (both settings stick in that browser);
+- the strip under the stage shows what happens on screen in this scene, step by step: read it first, then say it in their own words, or hold **T** and tell Claude what they want to say, or how it should sound;
+- **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it), and confirms the cues once Claude has said they fit; **R** records again; **Esc** discards; arrows move between scenes; **P** plays the processed take; **E** edits the text;
+- **-** and **+** change the text size; long text scrolls during a take so the line being read stays near the top, with the line just read above it, and **[** and **]** slow that scrolling down or speed it up (both settings stick in that browser);
 - stay quiet during the countdown: it is the noise sample for that take;
 - read at a natural pace, and after the last word keep looking at the camera for a moment before stopping: that moment covers the gap until the next scene;
-- after each take the page says what it heard and whether the timing works. "Too fast before …" means a cue word came before the screen was there: leave more room before that word or retake. Small gaps are absorbed automatically (the action plays faster, the narration pauses at a break).
+- after each take the page says what it heard, then what Claude makes of it. Small timing gaps are absorbed automatically (the action plays faster, the narration pauses at a break).
 
-Every take goes through `voice_chain.py`: noise reduction learned from its own countdown, a high-pass, the room's band compressors, a compressor, loudness to −16 LUFS, a limiter, and a 50 ms fade at each end. The first run asks for camera and microphone access in the browser, and macOS may ask too. It downloads the speech model (about 500 MB) once. Each take replaces `tts/<id>.wav` and `.words.json`; Kokoro's are kept in `tts-kokoro/`. Edited text is saved to `scenes.json`, and each cue in that scene moves with it to the matching word of the new text (the same word where it survived, otherwise the word in its place): in the recorded takes' `holds.json`, and in `cues.json`, which `s.at()` reads, so the scenario needs no change and a re-recorded take follows the move. The page lists each move; check that the action still fits the word it moved to. Takes recorded with `DEMO_TIMED=1` slept to Kokoro's timing, so re-record those after the voice changes; untimed takes never need it.
+Every take goes through `voice_chain.py`: noise reduction learned from its own countdown, a high-pass, the room's band compressors, a compressor, loudness to −16 LUFS, a limiter, and a 50 ms fade at each end. The first run asks for camera and microphone access in the browser, and macOS may ask too. It downloads the speech model (about 500 MB) once. Each take writes `tts/<id>.wav` and `.words.json`. The transcript of the take becomes the scene's text, and subtitles come from it. Editing the text by keyboard still works, and cues tied to words (`s.at`) move with it; the steps (beats) keep their placed words until the scene is recorded again.
 
-When it exits, it prints each scene's status. Scenes still on `kokoro` keep Kokoro's voice; ask whether that is intended.
+When it exits, it prints each scene's status. Scenes still on `kokoro` have no take; ask whether that is intended.
 
-#### 7c. Learn from the takes
+#### 6d. Learn from the takes (own voice)
 
 A whole script of the user's speech is the best evidence of all: it is exactly the path into the video, and a resonance stays put while their pitch moves. With a room profile, refine it and re-process every take with the result:
 
@@ -136,7 +151,7 @@ export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/room.py learn "<room>
 
 `learn` prints the bands and the evidence behind each. The next demo in the same room starts from the refined profile.
 
-### 8. Assemble
+### 7. Assemble
 
 Close the browser first (`agent-browser close`): Chrome and ffmpeg's encoder together can outgrow a small machine's or container's memory.
 
@@ -146,7 +161,7 @@ export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/assemble.py $DEMO --t
 
 Produces `DEMO/build/<name>.mp4` with burned-in subtitles, a soft subtitle track and narration, plus `<name>.srt`. Where `DEMO/face/<scene>.mp4` exists, the speaker appears in a round bubble bottom-right while they speak (`--no-face` leaves it out). It prints `absorbed …` for every gap it closed and `warning: … runs …s late` for what it couldn't.
 
-### 9. Review before handing over
+### 8. Review before handing over
 
 You can see the video but you can't hear it. With the user's own voice, ask them to watch it: they can. Check what you can:
 
@@ -168,4 +183,6 @@ Then stop the dev server and hand the video over: on the user's own machine, cop
 - Whisper invents sentences in noise or silence ("…link in the description below…"). `align.py` filters non-speech out first; if the page's "Heard:" line doesn't match what was said, check the microphone selection.
 - A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, where the browser asks for access itself. `room.py measure` records with ffmpeg, so the terminal needs microphone access.
 - Blanket noise reduction (ffmpeg's `afftdn`) took ~11 dB off everything above 4 kHz. The profile-based reduction in `voice_chain.py` takes its noise sample from the quietest parts of the countdown, so the key press that starts a take stays out of it. It is not agent-browser's Chrome: that one records the app, headless.
-- Kokoro splits long text into chunks; `narrate.py` offsets each chunk's word timestamps, so cue by word, never by guessed seconds.
+- Kokoro splits long text into chunks; `narrate.py` offsets each chunk's word timestamps, so cue by beat or word, never by guessed seconds.
+- A beat only means something once a word is placed on it (`cues.json`). Assembly reports `unplaced` beats and stops there; a scene whose narration changed after its cues were confirmed needs them checked again (the teleprompter clears them when the scene is recorded again).
+- The teleprompter's events and the agent's answers go through `<workdir>/events.jsonl` and `tp.py`. Editing `scenes.json` or `cues.json` by hand while the page runs races with it.

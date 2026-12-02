@@ -28,12 +28,24 @@ def normalized(word):
     return re.sub(r"[^\w]", "", word.lower())
 
 
-def align(model, wav, script, language="en"):
-    """[{"w", "s", "e"}] for the speech in `wav`; punctuation is its own token, as Kokoro's is."""
-    # Decoded by ffmpeg: faster-whisper's own decoder needs a PyAV that matches it exactly.
+def decode(wav):
+    """The samples of `wav` as 16 kHz mono floats, decoded by ffmpeg: faster-whisper's own decoder needs a PyAV that
+    matches it exactly."""
     pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", str(wav), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
                          capture_output=True, check=True).stdout
-    segments, _ = model.transcribe(np.frombuffer(pcm, np.float32), language=language, initial_prompt=script,
+    return np.frombuffer(pcm, np.float32)
+
+
+def transcribe(model, wav, language="en"):
+    """What is said in `wav`, as plain text."""
+    segments, _ = model.transcribe(decode(wav), language=language, condition_on_previous_text=False, vad_filter=True)
+    return " ".join(segment.text.strip() for segment in segments)
+
+
+def align(model, wav, script, language="en"):
+    """[{"w", "s", "e"}] for the speech in `wav`; punctuation is its own token, as Kokoro's is. `script` steers the
+    transcription and fixes the spelling of what lines up with it; it may be empty."""
+    segments, _ = model.transcribe(decode(wav), language=language, initial_prompt=script or None,
                                    word_timestamps=True, condition_on_previous_text=False,
                                    vad_filter=True)  # without it, whisper invents speech in noise
     heard = []
@@ -44,7 +56,7 @@ def align(model, wav, script, language="en"):
         else:
             heard.append((word.word.strip(), word.start, word.end))
     spoken = [text.strip(PUNCTUATION + "\"'“”‘’()") for text, _, _ in heard]
-    written = re.findall(r"[\w'’-]+", script)
+    written = re.findall(r"[\w'’-]+", script or "")
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, [normalized(w) for w in spoken], [normalized(w) for w in written],
                                                autojunk=False).get_opcodes():
         if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
@@ -70,6 +82,6 @@ if __name__ == "__main__":
         if args.only and scene["id"] not in args.only:
             continue
         wav = args.workdir / "tts" / f"{scene['id']}.wav"
-        words = align(model, wav, scene["text"], args.language)
+        words = align(model, wav, scene.get("text", ""), args.language)
         wav.with_suffix(".words.json").write_text(json.dumps(words))
         print(f"{scene['id']:<20} {len([w for w in words if w['w'].strip(PUNCTUATION + ' ')])} words")

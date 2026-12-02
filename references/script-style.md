@@ -78,6 +78,6 @@ Spell numbers out only for Kokoro. A narrator reading digits says them naturally
 - Draft: "forty-one percent", "eighty-seven and a half percent".
 - Say: "41%", "87.5 percent", "10 seconds".
 
-## Cue on a label or a name, not on your own wording
+## Say the label where the action happens
 
-The cues that broke when the text was rewritten were the draft's descriptive words ("Tick", "Untick", "Hover", "stack", "old", "fold", "pencil", "bin", "arrow", "count"). The ones that survived were on-screen labels and proper nouns ("Regenerate", "Standard", "Save", "Chef's", "bookings", "venues"). When the narrator may rewrite the text, cue on the control's label or a name from the data, and on the first word of a sentence where there is nothing better ("Let's", "Unsaved").
+Each step of a scene (a beat) waits for one word of the narration, placed after the script exists. The words that make the best anchors are the ones the viewer can see at that moment: an on-screen label ("Regenerate", "Standard"), a name from the data ("Chef's"), or the verb when the action is the point ("Click"). Descriptive filler ("the old rows", "hover over it") makes a weak anchor, and a rewrite tends to remove it. So put each step's label in the sentence that describes it, in the order the steps happen, with a beat of speech between two steps that each need a second or two on screen.
