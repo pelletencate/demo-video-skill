@@ -95,7 +95,7 @@ Only when the user chose their own voice, on their own Mac, after the takes are 
 export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/teleprompter.py $DEMO        # --no-face for voice only
 ```
 
-Run it with `run_in_background`: it opens a full-screen teleprompter in a Chromium-based browser and exits when the user presses **Done**, which notifies you. Don't wait on it in the foreground. Tell the user, briefly:
+Run it with `run_in_background`: it opens the teleprompter in the user's default browser (a bare full-screen window when that browser is Chromium-based; otherwise ask them to make it full-screen) and exits when the user presses **Done**, which notifies you. Don't wait on it in the foreground. Tell the user, briefly:
 
 - the text sits under the camera, so reading it looks like looking into the lens; line their face up in the circle, which is exactly what the bubble shows;
 - **Space** records after a 3-second countdown and stops; **Esc** discards; arrows move between scenes; **P** plays the cleaned-up take; **E** edits the text;
@@ -136,5 +136,5 @@ Then stop the dev server and hand the video over: on the user's own machine, cop
 - Overmind refuses to start over a stale `.overmind.sock`. Remove the socket only after confirming nothing answers on it (`overmind status`).
 - Long scratchpad paths overflow Unix socket limits; don't point sockets there.
 - Whisper invents sentences in noise or silence ("…link in the description below…"). `align.py` filters non-speech out first; if the page's "Heard:" line doesn't match what was said, check the microphone selection.
-- A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, launched through `open` so macOS asks on the browser's behalf.
+- A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, launched through `open` so macOS asks on the browser's behalf. It is not agent-browser's Chrome: that one records the app, headless.
 - Kokoro splits long text into chunks; `narrate.py` offsets each chunk's word timestamps, so cue by word, never by guessed seconds.

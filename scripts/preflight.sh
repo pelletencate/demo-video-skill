@@ -53,15 +53,7 @@ else
   fi
 fi
 
-# Only the user's own voice (teleprompter.py) needs these, so they warn instead of blocking.
-browser=""
-for app in "Google Chrome" Chromium "Brave Browser" "Microsoft Edge"; do
-  [[ -d "/Applications/$app.app" ]] && browser=1
-done
-for binary in google-chrome chromium chromium-browser brave-browser microsoft-edge; do
-  command -v "$binary" >/dev/null && browser=1
-done
-[[ -n "$browser" ]] || warn+=("no Chromium-based browser for the teleprompter; recording in the user's own voice is unavailable")
+# Only the user's own voice (teleprompter.py) needs this, so it warns instead of blocking.
 if [[ -z "${DEMO_VIDEO_VENV:-}" ]] && ! ls "${HF_HOME:-$HOME/.cache/huggingface}/hub" 2>/dev/null | grep -qi whisper; then
   curl -s -o /dev/null --max-time 5 https://huggingface.co ||
     warn+=("no network access to huggingface.co for the speech model; recording in the user's own voice is unavailable")

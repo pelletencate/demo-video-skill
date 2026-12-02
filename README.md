@@ -33,7 +33,7 @@ Then ask Claude Code for a demo video of a feature. The skill checks its own req
 - Network access to Hugging Face the first time, to download the Kokoro model
 - A subtitle font: macOS's system font or DejaVu Sans (`fonts-dejavu-core` on Debian and Ubuntu), or `--font`
 - Optional: `espeak-ng`, for better pronunciation of unusual words
-- For your own voice: a Chromium-based browser (Chrome, Chromium, Brave or Edge), a camera and microphone, and network access to Hugging Face once, for the speech model
+- For your own voice: a camera and microphone, a browser (Chromium-based ones open as a bare full-screen window), and network access to Hugging Face once, for the speech model
 
 ## Preinstall it in an image
 

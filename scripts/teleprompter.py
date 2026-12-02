@@ -2,8 +2,8 @@
 
     bash python teleprompter.py <workdir> [--port 8765] [--no-face] [--model small.en] [--language en] [--no-open]
 
-Serves teleprompter.html and opens it full-screen in a Chromium-based browser, which asks for the camera and
-microphone itself. Each take is one scene of <workdir>/scenes.json. After every take this transcribes it,
+Serves teleprompter.html and opens it in the default browser (full-screen when it is Chromium-based), which asks
+for the camera and microphone itself. Each take is one scene of <workdir>/scenes.json. After every take this transcribes it,
 trims it to the speech, and checks its timing against the browser takes already recorded (timing.check), so a
 cue spoken too early shows up while you can still retake it. Writes, per scene:
 
@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -176,22 +177,39 @@ def handler(studio, done):
     return Handler
 
 
+# Default browsers that take Chromium's flags, by macOS bundle id (lower case, as LaunchServices stores them).
+CHROMIUM_BUNDLES = {"com.google.chrome", "org.chromium.chromium", "com.brave.browser", "com.microsoft.edgemac",
+                    "com.vivaldi.vivaldi"}
+
+
+def default_browser():
+    """The bundle id of macOS's default browser, or None when it was never chosen."""
+    prefs = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+    if not prefs.exists():
+        return None
+    handlers = json.loads(subprocess.run(["plutil", "-convert", "json", "-o", "-", str(prefs)],
+                                         capture_output=True, text=True, check=True).stdout).get("LSHandlers", [])
+    return next((handler.get("LSHandlerRoleAll") for handler in handlers if handler.get("LSHandlerURLScheme") == "http"),
+                None)
+
+
 def open_window(url):
-    """Opens `url` as a full-screen app window in a profile of its own, which remembers the camera permission."""
+    """Opens `url` in the default browser. A Chromium-based one gets a bare full-screen window in a profile of its
+    own, which remembers the camera permission and leaves the user's own profile alone; any other browser, a tab.
+    Returns what to tell the user."""
     profile = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "demo-video" / "teleprompter-browser"
     flags = [f"--user-data-dir={profile}", f"--app={url}", "--start-fullscreen", "--no-first-run",
              "--no-default-browser-check"]
     if platform.system() == "Darwin":
+        bundle = default_browser()
         # Through `open`, so macOS asks for the camera on the browser's behalf, not the terminal's.
-        for app in ("Google Chrome", "Chromium", "Brave Browser", "Microsoft Edge"):
-            if Path(f"/Applications/{app}.app").exists():
-                subprocess.run(["open", "-na", app, "--args", *flags], check=True)
-                return app
-    for binary in ("google-chrome", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"):
-        if shutil.which(binary):
-            subprocess.Popen([binary, *flags], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return binary
-    return None
+        if bundle and bundle.lower() in CHROMIUM_BUNDLES:
+            subprocess.run(["open", "-nb", bundle, "--args", *flags], check=True)
+            return f"opened full-screen in {bundle}"
+        subprocess.run(["open", url], check=True)
+        return "opened in the default browser; make the window full-screen"
+    webbrowser.open(url)
+    return "opened in the default browser; make the window full-screen"
 
 
 def main():
@@ -210,9 +228,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(studio, done))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://localhost:{args.port}/"
-    browser = args.open and open_window(url)
-    print(f"teleprompter at {url}" + (f" (opened in {browser})" if browser else "; open it in a Chromium-based browser"),
-          flush=True)
+    print(f"teleprompter at {url}" + (f": {open_window(url)}" if args.open else ""), flush=True)
     done.wait()
     server.shutdown()
     for scene in studio.state()["scenes"]:
