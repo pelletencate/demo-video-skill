@@ -29,7 +29,7 @@ Read the branch diff, the plan or PR description and the feature's user-facing c
 
 Pick a protagonist (a fictional business that would really use the feature) and a question the feature answers for them. A demo that walks one concrete scenario from question to answer beats a tour of every control.
 
-Ask the user only what changes the video: audience (customers or the team), target length, and voice: a Kokoro voice, or their own (step 7), with or without their face in a bubble. Defaults: customers, ~3 minutes, `af_heart`. Their own voice needs them at their Mac, so it is never the default. Skip the questions they have already answered or made moot — someone who asked for the whole thing end to end without check-ins, or who is clearly not around to answer, gets the defaults and no script review.
+Ask the user only what changes the video: audience (customers or the team) and target length. **Always ask who narrates, as its own question**: a Kokoro voice, or the user themselves on the teleprompter (step 7), with their face in a bubble or voice only. Defaults: customers, ~3 minutes, `af_heart`. Their own voice needs them at their computer, so it is never the default, and a subagent or a run without check-ins uses Kokoro. Skip the questions they have already answered or made moot — someone who asked for the whole thing end to end without check-ins, or who is clearly not around to answer, gets the defaults and no script review.
 
 ### 2. Make demo data that tells the story
 
@@ -89,22 +89,50 @@ Every action must leave the page settled before the next cue, since that last fr
 
 ### 7. Record the user's own voice (optional)
 
-Only when the user chose their own voice, on their own Mac, after the takes are recorded. The script should be final by now (step 3).
+Only when the user chose their own voice, after the takes are recorded. The script should be final by now (step 3).
+
+#### 7a. The room
+
+A laptop mic at arm's length hears the room nearly as loud as the voice: a few resonances boom whenever the speaker's moving pitch lands on them. `room.py` keeps a profile per room (and mic) in `~/.config/demo-video/rooms/`, and the teleprompter tames each resonance in it with a band compressor that only cuts while that band sticks out. List the saved rooms first:
 
 ```bash
-export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/teleprompter.py $DEMO        # --no-face for voice only
+export SCRIPTS=…; bash $SCRIPTS/python $SCRIPTS/room.py list
+```
+
+Ask the user, in one question: use one of those rooms (name them), measure this room now, or skip (noise reduction, compression and loudness still apply; only the resonance bands are missing). To measure, on macOS:
+
+1. `bash $SCRIPTS/python $SCRIPTS/room.py devices` lists the inputs. The recording mic is the one they will choose on the teleprompter (usually the built-in one). A phone shows up here too, through Continuity.
+2. Ask them to sit where they will record and hold or prop their phone where their mouth will be, its bottom edge towards the screen, and to keep the room quiet. A phone is optional but makes the profile far better: sound paths are reciprocal, so the phone hears the room between their mouth and the laptop.
+3. `bash $SCRIPTS/python $SCRIPTS/room.py measure "<room>" --mic "<mic>" --phone "<phone>"`, with `run_in_background` when there is a phone: it waits until the phone's mic delivers sound (the phone asks to confirm), then plays a loud 8-second sweep at 85% volume and restores the volume. Warn them it is loud.
+4. It prints the resonances, reflections and decay it found. If the user has a tone generator and hears particular frequencies ring, record them: `room.py confirm "<room>" 277 290 395`. Their ears count as strong evidence.
+
+#### 7b. Record
+
+```bash
+export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/teleprompter.py $DEMO --room "<room>"     # --no-face for voice only
 ```
 
 Run it with `run_in_background`: it opens the teleprompter in the user's default browser and exits when the user presses **Done**, which notifies you. Don't wait on it in the foreground. Tell the user, briefly:
 
-- the text sits under the camera, so reading it looks like looking into the lens; line their face up in the circle, which is exactly what the bubble shows;
-- **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it); **Esc** discards; arrows move between scenes; **P** plays the cleaned-up take; **E** edits the text;
+- the text sits under the camera, so reading it looks like looking into the lens; line their face up in the circle, which is exactly what the bubble shows; pick the same mic as the room profile;
+- **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it); **Esc** discards; arrows move between scenes; **P** plays the processed take; **E** edits the text;
+- stay quiet during the countdown: it is the noise sample for that take;
 - read at a natural pace, and after the last word keep looking at the camera for a moment before stopping: that moment covers the gap until the next scene;
 - after each take the page says what it heard and whether the timing works. "Too fast before …" means a cue word came before the screen was there: leave more room before that word or retake. Small gaps are absorbed automatically (the action plays faster, the narration pauses at a break).
 
-The first run asks for camera and microphone access in the browser, and macOS may ask too. It downloads the speech model (about 500 MB) once. Each take replaces `tts/<id>.wav` and `.words.json`; Kokoro's are kept in `tts-kokoro/`. Edited text is saved to `scenes.json`: if the edit removed a cue word, the page flags it, and the scenario needs a new cue and that take a re-record. Takes recorded with `DEMO_TIMED=1` slept to Kokoro's timing, so re-record those after the voice changes; untimed takes never need it.
+Every take goes through `voice_chain.py`: noise reduction learned from its own countdown, a high-pass, the room's band compressors, a compressor, loudness to −16 LUFS, a limiter, and a 50 ms fade at each end. The first run asks for camera and microphone access in the browser, and macOS may ask too. It downloads the speech model (about 500 MB) once. Each take replaces `tts/<id>.wav` and `.words.json`; Kokoro's are kept in `tts-kokoro/`. Edited text is saved to `scenes.json`: if the edit removed a cue word, the page flags it, and the scenario needs a new cue and that take a re-record. Takes recorded with `DEMO_TIMED=1` slept to Kokoro's timing, so re-record those after the voice changes; untimed takes never need it.
 
 When it exits, it prints each scene's status. Scenes still on `kokoro` keep Kokoro's voice; ask whether that is intended.
+
+#### 7c. Learn from the takes
+
+A whole script of the user's speech is the best evidence of all: it is exactly the path into the video, and a resonance stays put while their pitch moves. With a room profile, refine it and re-process every take with the result:
+
+```bash
+export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/room.py learn "<room>" $DEMO && bash $SCRIPTS/python $SCRIPTS/room.py apply "<room>" $DEMO
+```
+
+`learn` prints the bands and the evidence behind each. The next demo in the same room starts from the refined profile.
 
 ### 8. Assemble
 
@@ -136,5 +164,6 @@ Then stop the dev server and hand the video over: on the user's own machine, cop
 - Overmind refuses to start over a stale `.overmind.sock`. Remove the socket only after confirming nothing answers on it (`overmind status`).
 - Long scratchpad paths overflow Unix socket limits; don't point sockets there.
 - Whisper invents sentences in noise or silence ("…link in the description below…"). `align.py` filters non-speech out first; if the page's "Heard:" line doesn't match what was said, check the microphone selection.
-- A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, where the browser asks for access itself. It is not agent-browser's Chrome: that one records the app, headless.
+- A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, where the browser asks for access itself. `room.py measure` records with ffmpeg, so the terminal needs microphone access.
+- Blanket noise reduction (ffmpeg's `afftdn`) took ~11 dB off everything above 4 kHz. The profile-based reduction in `voice_chain.py` takes its noise sample from the quietest parts of the countdown, so the key press that starts a take stays out of it. It is not agent-browser's Chrome: that one records the app, headless.
 - Kokoro splits long text into chunks; `narrate.py` offsets each chunk's word timestamps, so cue by word, never by guessed seconds.

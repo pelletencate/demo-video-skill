@@ -58,6 +58,8 @@ With `DEMO_VIDEO_VENV` set, `scripts/python` runs that environment with Hugging 
 - `scripts/narrate.py`: renders each scene's narration and its word timings.
 - `scripts/teleprompter.py` and `teleprompter.html`: record the narration in your own voice, and your face, one scene per take.
 - `scripts/align.py`: word timings for recorded narration, with faster-whisper.
+- `scripts/voice_chain.py`: turns a take into narration: noise reduction, the room's band compressors, compression, loudness, fades.
+- `scripts/room.py`: room profiles: measures a room with a sweep (and a phone at the mouth), learns from the takes, re-processes them.
 - `scripts/timing.py`: where each cue falls in the narration, and how a take is stretched to fit it.
 - `scripts/recorder.py`: the scenario API (`Demo`, takes, scenes, cues, menu helpers).
 - `scripts/assemble.py`: freezes frames to the narration, adds subtitles, audio and the face bubble.
