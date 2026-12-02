@@ -103,8 +103,8 @@ Ask the user, in one question: use one of those rooms (name them), measure this 
 
 1. `bash $SCRIPTS/python $SCRIPTS/room.py devices` lists the inputs. The recording mic is the one they will choose on the teleprompter (usually the built-in one). A phone shows up here too, through Continuity.
 2. Ask them to sit where they will record and hold or prop their phone where their mouth will be, its bottom edge towards the screen, and to keep the room quiet. A phone is optional but makes the profile far better: sound paths are reciprocal, so the phone hears the room between their mouth and the laptop.
-3. `bash $SCRIPTS/python $SCRIPTS/room.py measure "<room>" --mic "<mic>" --phone "<phone>"`, with `run_in_background` when there is a phone: it waits until the phone's mic delivers sound (the phone asks to confirm), then plays a loud 8-second sweep at 85% volume and restores the volume. Warn them it is loud.
-4. It prints the resonances, reflections and decay it found. If the user has a tone generator and hears particular frequencies ring, record them: `room.py confirm "<room>" 277 290 395`. Their ears count as strong evidence.
+3. `bash $SCRIPTS/python $SCRIPTS/room.py measure "<room>" --mic "<mic>" --phone "<phone>"`, with `run_in_background` when there is a phone: it waits until the phone's mic delivers sound (the phone asks to confirm), then plays a loud 8-second sweep at 85% of the system volume (`--volume` to change it; lower it for external speakers) and restores the volume. Warn them it is loud.
+4. It prints the resonances, reflections and decay it found. If the user has a tone generator and hears particular frequencies ring, record them: `room.py confirm "<room>" <Hz> <Hz> …`. Their ears count as strong evidence.
 
 #### 7b. Record
 

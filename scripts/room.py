@@ -2,7 +2,7 @@
 
     bash python room.py list
     bash python room.py devices                         # audio inputs, to pick --mic and --phone
-    bash python room.py measure <room> --mic <name> [--phone <name>]
+    bash python room.py measure <room> --mic <name> [--phone <name>] [--volume 85]
     bash python room.py learn <room> <workdir>           # refine from the takes teleprompter.py recorded
     bash python room.py apply <room> <workdir>           # re-process every take with the profile's bands
     bash python room.py confirm <room> <Hz> [<Hz> ...]   # resonances the user found by ear (a tone generator)
@@ -148,7 +148,7 @@ def analyse_sweep(recording, inverse):
 def pitch(frame):
     frame = frame - frame.mean()
     ac = np.correlate(frame, frame, "full")[len(frame) - 1:]
-    lo, hi = RATE // 300, RATE // 70
+    lo, hi = RATE // 400, RATE // 60  # from deep voices to children's
     lag = lo + int(np.argmax(ac[lo:hi]))
     return RATE / lag if ac[lag] > 0.4 * ac[0] else None
 
@@ -291,7 +291,7 @@ def volume(level=None):
     return level
 
 
-def measure(profile, mic, phone):
+def measure(profile, mic, phone, level):
     signal_, inverse = sweep_signal()
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -302,7 +302,7 @@ def measure(profile, mic, phone):
             wait_for_audio(folder / "mouth.wav")
         before = volume()
         try:
-            volume(SWEEP_VOLUME)
+            volume(level)
             mic_recording = record(device_index(mic), folder / "mic.wav", len(signal_) / RATE + 2)
             subprocess.run(["afplay", str(folder / "sweep.wav")], check=True)
             mic_recording.wait()
@@ -353,6 +353,8 @@ def main():
         if name == "measure":
             command.add_argument("--mic", required=True, help="part of the recording mic's name (room.py devices)")
             command.add_argument("--phone", help="part of the name of a phone's mic held where the mouth is")
+            command.add_argument("--volume", type=int, default=SWEEP_VOLUME,
+                                 help="system output volume for the sweep, 0-100")
         if name in ("learn", "apply"):
             command.add_argument("workdir", type=Path)
         if name == "confirm":
@@ -371,7 +373,7 @@ def main():
         show(load(args.room))
     elif args.command == "measure":
         profile = load(args.room)
-        measure(profile, args.mic, args.phone)
+        measure(profile, args.mic, args.phone, args.volume)
         save(profile)
         show(profile)
     elif args.command == "learn":
