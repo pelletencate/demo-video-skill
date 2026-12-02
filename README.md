@@ -3,7 +3,7 @@
 A [Claude Code](https://claude.com/claude-code) skill that turns a web app feature into a narrated, subtitled demo video. Claude scripts real interactions in a real browser, writes and voices the narration, and burns in subtitles. Everything runs locally.
 
 - **Browser:** [agent-browser](https://github.com/vercel-labs/agent-browser) drives and records the page.
-- **Voice:** [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) renders the narration, with per-word timestamps.
+- **Voice:** [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) renders the narration, with per-word timestamps. Or you read it yourself off a browser teleprompter, optionally on camera, and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) finds each word.
 - **Assembly:** ffmpeg and Pillow join the takes, place the narration and burn in the subtitles.
 
 ## How it works
@@ -11,6 +11,8 @@ A [Claude Code](https://claude.com/claude-code) skill that turns a web app featu
 The narration is the clock. The voiceover is rendered first, and every browser action is cued to the word that talks about it.
 
 Recording doesn't wait for the narration. Actions run back to back, and each cue is logged as a hold point. Assembly then freezes the frame at each hold point until the narration reaches that word. A two-minute video records in under a minute, and a broken step fails within seconds.
+
+Holds are stored by cue word, not by second, so the voice can change after the browser is recorded. Build the video on Kokoro, record your own voice once the script is final, and re-assemble: nothing in the browser is recorded again. Where you speak faster than the screen can follow, assembly plays that action up to 1.5x faster and pauses at a sentence break, and the teleprompter tells you after each take whatever is left.
 
 A magenta flash at each end of a take lines the recording's clock up with the logged cues. The pointer glides between targets and scrolls are animated, so every motion is recorded in full before a frame is frozen.
 
@@ -31,6 +33,7 @@ Then ask Claude Code for a demo video of a feature. The skill checks its own req
 - Network access to Hugging Face the first time, to download the Kokoro model
 - A subtitle font: macOS's system font or DejaVu Sans (`fonts-dejavu-core` on Debian and Ubuntu), or `--font`
 - Optional: `espeak-ng`, for better pronunciation of unusual words
+- For your own voice: a Chromium-based browser (Chrome, Chromium, Brave or Edge), a camera and microphone, and network access to Hugging Face once, for the speech model
 
 ## Preinstall it in an image
 
@@ -53,8 +56,11 @@ With `DEMO_VIDEO_VENV` set, `scripts/python` runs that environment with Hugging 
 - `scripts/preflight.sh`: checks everything above before any work starts.
 - `scripts/python`: runs the Python scripts on the locked environment, or a preinstalled one.
 - `scripts/narrate.py`: renders each scene's narration and its word timings.
+- `scripts/teleprompter.py` and `teleprompter.html`: record the narration in your own voice, and your face, one scene per take.
+- `scripts/align.py`: word timings for recorded narration, with faster-whisper.
+- `scripts/timing.py`: where each cue falls in the narration, and how a take is stretched to fit it.
 - `scripts/recorder.py`: the scenario API (`Demo`, takes, scenes, cues, menu helpers).
-- `scripts/assemble.py`: freezes frames to the narration, adds subtitles and audio.
+- `scripts/assemble.py`: freezes frames to the narration, adds subtitles, audio and the face bubble.
 - `scripts/fetch_model.py`: puts a pinned revision of the Kokoro model in a Hugging Face cache.
 - `references/example_scenario.py`: a full example scenario for a fictional app.
 
