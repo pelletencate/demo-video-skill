@@ -1,15 +1,18 @@
 """A teleprompter in the browser, for recording the narration in your own voice, and your face with it.
 
-    bash python teleprompter.py <workdir> [--port 8765] [--no-face] [--model small.en] [--language en] [--no-open]
+    bash python teleprompter.py <workdir> [--room <room>] [--port 8765] [--no-face] [--model small.en] [--language en]
+                                [--no-open]
 
 Serves teleprompter.html and opens it in the default browser, which asks for the camera and microphone itself; the
-page goes full-screen on the first take, or with F. Each take is one scene of <workdir>/scenes.json. After every take this transcribes it,
-trims it to the speech, and checks its timing against the browser takes already recorded (timing.check), so a
-cue spoken too early shows up while you can still retake it. Writes, per scene:
+page goes full-screen on the first take, or with F. Each take is one scene of <workdir>/scenes.json. After every
+take this transcribes it, trims it to the speech, runs it through voice_chain.py (noise reduction, the room
+profile's band compressors with --room, compression and loudness; see room.py), and checks its timing against the
+browser takes already recorded (timing.check), so a cue spoken too early shows up while a retake is cheap.
+Writes, per scene:
 
   voice/<id>.webm         the take as recorded
   voice/<id>.json         the text it was read from, and where the speech starts and ends in the take
-  tts/<id>.wav            the speech, trimmed and cleaned up, in place of Kokoro's (kept in tts-kokoro/)
+  tts/<id>.wav            the speech, trimmed and processed, in place of Kokoro's (kept in tts-kokoro/)
   tts/<id>.words.json     per-word timestamps (align.py)
   face/<id>.mp4           the camera, from the first word to the end of the take
 
@@ -28,12 +31,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script's own directory out
 from align import PUNCTUATION, align, load_model  # noqa: E402
+from room import bands_of  # noqa: E402
 from timing import check, narration_length  # noqa: E402
+from voice_chain import process  # noqa: E402
 
 LEAD_IN = 0.15  # seconds kept before the first word
 TAIL = 0.35     # seconds kept after the last word
-# Rumble out, loudness evened. No denoiser: afftdn took ~11 dB off everything above 4 kHz and dulled the voice.
-CLEANUP = "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11"
 PAGE = Path(__file__).with_name("teleprompter.html")
 
 
@@ -42,8 +45,8 @@ def ffmpeg(*args):
 
 
 class Studio:
-    def __init__(self, workdir, face, model, language):
-        self.workdir, self.face, self.model, self.language = workdir, face, model, language
+    def __init__(self, workdir, face, model, language, bands):
+        self.workdir, self.face, self.model, self.language, self.bands = workdir, face, model, language, bands
         for folder in ("voice", "tts", "tts-kokoro", *(["face"] if face else [])):
             (workdir / folder).mkdir(exist_ok=True)
         self.lock = threading.Lock()
@@ -102,8 +105,7 @@ class Studio:
             if (tts / f"{scene_id}.wav").exists() and self.meta(scene_id) is None and not kokoro.exists():
                 for suffix in (".wav", ".words.json"):
                     shutil.copy(tts / f"{scene_id}{suffix}", kokoro.with_suffix(suffix))
-            ffmpeg("-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", heard, "-af", CLEANUP,
-                   "-ar", 48000, "-ac", 1, "-c:a", "pcm_s16le", tts / f"{scene_id}.wav")
+            process(heard, tts / f"{scene_id}.wav", self.bands, start, end - start)
             trimmed = [{**word, "s": max(0.0, word["s"] - start), "e": max(0.0, word["e"] - start)}
                        for word in words if word["s"] < end]
             (tts / f"{scene_id}.words.json").write_text(json.dumps(trimmed))
@@ -183,11 +185,12 @@ def main():
     parser.add_argument("--no-face", dest="face", action="store_false", help="record the voice only")
     parser.add_argument("--model", default="small.en", help="faster-whisper model")
     parser.add_argument("--language", default="en")
+    parser.add_argument("--room", help="a room profile (room.py list) whose resonances to tame")
     parser.add_argument("--no-open", dest="open", action="store_false", help="print the address instead")
     args = parser.parse_args()
 
     print("loading the speech model…", flush=True)
-    studio = Studio(args.workdir.resolve(), args.face, load_model(args.model), args.language)
+    studio = Studio(args.workdir.resolve(), args.face, load_model(args.model), args.language, bands_of(args.room))
     done = threading.Event()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), handler(studio, done))
     threading.Thread(target=server.serve_forever, daemon=True).start()

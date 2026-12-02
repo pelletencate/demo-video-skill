@@ -10,6 +10,8 @@ dependencies = [
   "en-core-web-sm",
   # Word timestamps for narration recorded by a person (align.py, teleprompter.py).
   "faster-whisper",
+  # Spectral noise reduction from a noise sample, for narration a person recorded (voice_chain.py).
+  "noisereduce",
   "numpy",
   "pillow",
   "soundfile",
