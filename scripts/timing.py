@@ -2,7 +2,10 @@
 
 Shared by recorder.py (on the system Python, so standard library only), assemble.py and teleprompter.py.
 A take's holds.json names each cue by its word, so a re-rendered or re-recorded narration moves every hold with it.
+When a scene's text is edited, follow_edit moves its cues to the matching words of the new text, in the takes'
+holds.json and in cues.json, which maps a cue as the scenario asks for it to where it is now.
 """
+import difflib
 import json
 import subprocess
 import wave
@@ -16,6 +19,7 @@ LATE_WARNING = 0.3  # lateness left over above this is reported
 # A scene that ends late leaves a quiet stretch, not a cue spoken too early: worth reporting only when it drags.
 QUIET_WARNING = 1.0
 BREAKS = set(".?!:,;")
+PUNCTUATION = ".,?!:;…\"'“”‘’()"
 
 
 def cue_time(words, word, nth=0, scene="?"):
@@ -24,6 +28,77 @@ def cue_time(words, word, nth=0, scene="?"):
     if len(hits) <= nth:
         raise ValueError(f"{scene}: no occurrence {nth} of {word!r} in the narration")
     return hits[nth]["s"]
+
+
+def load_cues(workdir):
+    """cues.json: {scene: {"<word>#<nth>": {"word", "nth"}}}, from each cue as the scenario names it to its word now."""
+    path = Path(workdir) / "cues.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    return {}
+
+
+def bare(token):
+    return token.strip(PUNCTUATION).lower()
+
+
+def find_cue(tokens, word, nth):
+    """Index in `tokens` of the nth one starting with `word`, as cue_time counts them; None when there is none."""
+    hits = [i for i, token in enumerate(tokens) if bare(token).startswith(word.lower())]
+    if len(hits) <= nth:
+        return None
+    return hits[nth]
+
+
+def moved_cue(old_text, new_text, word, nth):
+    """{"word", "nth"} naming the word of `new_text` that takes the place of the nth `word` of `old_text`: the same
+    word where it survived the edit. Otherwise a word of the passage that replaced it, counted from where the text
+    they share resumes: the start of its sentence when the old cue word started one, else the next word longer than
+    three letters, since "the" or "it" makes a fragile cue."""
+    old, new = old_text.split(), new_text.split()
+    index = find_cue(old, word, nth)
+    if index is None or not new:
+        return None
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [bare(t) for t in old], [bare(t) for t in new],
+                                                       autojunk=False).get_opcodes():
+        if i1 <= index < i2:
+            break
+    if tag == "equal":
+        target = j1 + index - i1
+    else:
+        target = max(j1, j2 - (i2 - index))
+        starts = [j for j in range(j1, j2) if j == 0 or new[j - 1][-1] in ".?!"]
+        if index == 0 or old[index - 1][-1] in ".?!":
+            target = max([j for j in starts if j <= target], default=target)
+        else:
+            target = next((j for j in range(target, j2) if len(bare(new[j])) > 3), target)
+    target = min(target, len(new) - 1)
+    landed = new[target].strip(PUNCTUATION)
+    return {"word": landed, "nth": sum(bare(t).startswith(landed.lower()) for t in new[:target])}
+
+
+def follow_edit(workdir, scene, old_text, new_text):
+    """Moves every cue of `scene` in the recorded takes' holds.json to its place in the edited text, and records each
+    move in cues.json for the next recording. Returns [{"from", "to"}] for the cues whose word or count changed."""
+    workdir = Path(workdir)
+    cues, moves = load_cues(workdir), []
+    for path in sorted(workdir.glob("*.holds.json")):
+        take = json.loads(path.read_text())
+        for hold in take["holds"]:
+            cue = hold.get("cue")
+            if hold["scene"] != scene or not cue:
+                continue
+            asked = cue.get("asked") or {"word": cue["word"], "nth": cue.get("nth", 0)}
+            moved = moved_cue(old_text, new_text, cue["word"], cue.get("nth", 0))
+            if moved is None or (moved["word"], moved["nth"]) == (cue["word"], cue.get("nth", 0)):
+                continue
+            moves.append({"from": cue["word"], "to": moved["word"]})
+            hold["cue"] = {**cue, **moved, "asked": asked}
+            cues.setdefault(scene, {})[f"{asked['word']}#{asked['nth']}"] = moved
+        path.write_text(json.dumps(take, indent=1))
+    if moves:
+        (workdir / "cues.json").write_text(json.dumps(cues, indent=1, ensure_ascii=False))
+    return moves
 
 
 def narration_length(wav):

@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script's own directory out
 from align import PUNCTUATION, align, load_model  # noqa: E402
 from room import bands_of  # noqa: E402
-from timing import check, narration_length  # noqa: E402
+from timing import check, follow_edit, narration_length  # noqa: E402
 from voice_chain import process  # noqa: E402
 
 LEAD_IN = 0.15  # seconds kept before the first word
@@ -94,9 +94,12 @@ class Studio:
                 "takes": any(self.workdir.glob("*.holds.json"))}
 
     def save_text(self, scene_id, text):
+        """Saves the scene's new text and moves its cues along with it; returns the moves (timing.follow_edit)."""
         scenes = self.scenes()
-        next(scene for scene in scenes if scene["id"] == scene_id)["text"] = " ".join(text.split())
+        scene = next(scene for scene in scenes if scene["id"] == scene_id)
+        old_text, scene["text"] = scene["text"], " ".join(text.split())
         (self.workdir / "scenes.json").write_text(json.dumps(scenes, indent=1, ensure_ascii=False))
+        return follow_edit(self.workdir, scene_id, old_text, scene["text"])
 
     def take(self, scene_id, body):
         with self.lock:
@@ -173,8 +176,8 @@ def handler(studio, done):
             if self.path.startswith("/api/text/"):
                 scene_id = self.scene_id("/api/text/")
                 if scene_id:
-                    studio.save_text(scene_id, json.loads(self.body())["text"])
-                    self.reply(studio.state())
+                    moves = studio.save_text(scene_id, json.loads(self.body())["text"])
+                    self.reply({**studio.state(), "result": {"scene": scene_id, "moves": moves}})
             elif self.path.startswith("/api/take/"):
                 scene_id = self.scene_id("/api/take/")
                 if scene_id:

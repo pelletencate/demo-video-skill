@@ -26,7 +26,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from timing import cue_time, narration_length
+from timing import cue_time, load_cues, narration_length
 
 PAUSE_AFTER_SCENE = 1.2   # breathing room after each scene's narration ends
 LEAD = 0.25               # the recorder starts a beat after `record start` returns
@@ -87,8 +87,13 @@ class Scene:
         return cue_time(self.words, word, nth, self.id)
 
     def at(self, word, offset=0.0, nth=0):
-        """Waits until the narration reaches the nth word starting with `word` (punctuation is its own token)."""
-        self._hold(self.cue_time(word, nth) + offset, cue={"word": word, "nth": nth, "offset": offset})
+        """Waits until the narration reaches the nth word starting with `word` (punctuation is its own token). A cue
+        that an edit of the text moved (cues.json, see timing.follow_edit) waits for the word it moved to."""
+        moved = load_cues(self.take.demo.workdir).get(self.id, {}).get(f"{word}#{nth}")
+        cue = {"word": word, "nth": nth}
+        if moved:
+            cue = {**moved, "asked": cue}
+        self._hold(self.cue_time(cue["word"], cue["nth"]) + offset, cue={**cue, "offset": offset})
 
     def until(self, seconds):
         """Lets the narration reach `seconds` into the scene. Prefer `at`: a hold on a cue word survives a new voice,

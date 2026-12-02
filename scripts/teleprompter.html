@@ -203,6 +203,11 @@ function renderResult (current) {
   const notes = app.notes.filter(note => note.scene === current.id || note.scene === null)
   const parts = []
   if (app.result?.error) parts.push(`<div class="note error">${escape(app.result.error)}</div>`)
+  if (app.result?.scene === current.id) {
+    for (const move of app.result.moves || []) {
+      parts.push(`<div class="note fixed">Moved the action cued on “${escape(move.from)}” to “${escape(move.to)}”.</div>`)
+    }
+  }
   for (const note of notes) parts.push(`<div class="note ${note.kind}">${describe(note)}</div>`)
   if (current.status !== 'kokoro' && !notes.some(note => note.kind !== 'fixed')) {
     parts.push(app.takes
