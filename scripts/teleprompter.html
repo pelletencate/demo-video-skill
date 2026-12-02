@@ -23,7 +23,8 @@
     color: var(--muted); }
 
   #prompt { padding: 2vh 16px 1.5vh; display: grid; justify-items: center; gap: 10px; }
-  #text, #editor { width: min(30ch, 100%); font-size: clamp(26px, 3.1vw, 46px); line-height: 1.38;
+  /* A column a quarter of the screen wide, right under the camera, keeps the eyes from visibly sweeping sideways. */
+  #text, #editor { width: max(25vw, 240px); font-size: clamp(16px, 1.35vw, 24px); line-height: 1.45;
     font-weight: 500; letter-spacing: .005em; transition: opacity .2s; }
   #text.dim { opacity: .35; }
   #text mark { background: none; color: var(--warn); text-decoration: underline wavy var(--warn) 2px;
