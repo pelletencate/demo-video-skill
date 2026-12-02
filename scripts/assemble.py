@@ -101,7 +101,8 @@ def plan_holds(take, src, log):
                 segments.append([cursor, cursor + 1, frames])
                 cursor += 1
             shift += frames
-    segments.append([cursor, close_at, 0])
+    # Seeking rounds to whole frames, so a cut right at the closing flash keeps its first frame; stop two short.
+    segments.append([cursor, max(cursor + 1, close_at - 2), 0])
     return segments, timeline
 
 
@@ -248,3 +249,5 @@ run("ffmpeg", "-v", "error", "-y",
     "-c:v", "libx264", "-crf", "20", "-c:a", "copy", "-c:s", "mov_text",
     "-metadata:s:s:0", "language=eng", "-movflags", "+faststart", video)
 print(f"{video}: {total:.1f}s, {len(cues)} subtitle cues")
+for first, end in flashes(video):
+    print(f"warning: a sync flash survived at {first / FPS:.2f}s ({end - first} frames); trim that take's ends")
