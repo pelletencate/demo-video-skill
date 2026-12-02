@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teleprompter</title>
+<!--
+  Served by teleprompter.py. The text sits at the top centre of the screen, right under the camera, so reading it
+  looks like looking into the lens. Space records (after a 3-second countdown) and stops; Escape discards a take.
+-->
+<style>
+  :root {
+    --bg: #0b0b10; --panel: #16161e; --line: #2a2a36; --text: #f4f4f6; --muted: #9a9aaa;
+    --accent: #7c9cff; --rec: #ff4d5e; --ok: #4ade80; --warn: #fbbf24;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  kbd { font: 12px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px;
+    color: var(--muted); }
+
+  #prompt { padding: 2vh 16px 1.5vh; display: grid; justify-items: center; gap: 10px; }
+  #text, #editor { width: min(30ch, 100%); font-size: clamp(26px, 3.1vw, 46px); line-height: 1.38;
+    font-weight: 500; letter-spacing: .005em; transition: opacity .2s; }
+  #text.dim { opacity: .35; }
+  #text mark { background: none; color: var(--warn); text-decoration: underline wavy var(--warn) 2px;
+    text-underline-offset: 6px; }
+  #editor { display: none; background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+    border-radius: 10px; padding: 8px 12px; font-family: inherit; resize: none; min-height: 5em; }
+  body.editing #editor { display: block; }
+  body.editing #text { display: none; }
+  #rec { height: 22px; font-size: 14px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  #rec .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); display: none; }
+  body.recording #rec .dot { display: block; animation: pulse 1s infinite; }
+  body.recording #rec { color: var(--rec); }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 24px; padding: 0 24px;
+    align-items: start; min-height: 0; }
+  #stage { grid-column: 2; position: relative; height: min(40vh, 420px); aspect-ratio: 16 / 9;
+    border-radius: 16px; overflow: hidden; background: #000; }
+  #stage.voice-only { aspect-ratio: auto; width: min(40vw, 480px); height: 120px; }
+  #preview { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  #guide { position: absolute; top: 0; bottom: 0; left: 50%; aspect-ratio: 1; transform: translateX(-50%);
+    border-radius: 50%; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55); outline: 2px solid rgba(255, 255, 255, .6);
+    pointer-events: none; }
+  #countdown { position: absolute; inset: 0; display: none; place-items: center; font-size: 140px; font-weight: 700;
+    text-shadow: 0 4px 30px rgba(0, 0, 0, .7); }
+  body.counting #countdown { display: grid; }
+  #meter { position: absolute; left: 12px; right: 12px; bottom: 10px; height: 6px; border-radius: 3px;
+    background: rgba(255, 255, 255, .15); overflow: hidden; }
+  #meter span { display: block; height: 100%; width: 0; background: var(--ok); transition: width .05s; }
+  #meter span.clip { background: var(--rec); }
+  #media-error { position: absolute; inset: 0; display: none; place-items: center; padding: 24px; text-align: center;
+    color: var(--muted); }
+
+  #result { grid-column: 3; font-size: 14px; color: var(--muted); max-width: 42ch; display: grid; gap: 8px; }
+  #result .note { padding: 8px 10px; border-radius: 8px; background: var(--panel); border-left: 3px solid var(--line); }
+  #result .note.late, #result .note.missing, #result .note.error { border-color: var(--warn); color: var(--text); }
+  #result .note.fixed { border-color: var(--accent); }
+  #result .note.good { border-color: var(--ok); color: var(--text); }
+  #result .heard { font-style: italic; }
+  #scenes { grid-column: 1; justify-self: end; display: grid; gap: 4px; font-size: 13px; max-height: 40vh;
+    overflow: auto; }
+  #scenes button { all: unset; cursor: pointer; padding: 3px 8px; border-radius: 6px; color: var(--muted);
+    display: flex; gap: 8px; align-items: center; }
+  #scenes button.current { background: var(--panel); color: var(--text); }
+  #scenes i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+  #scenes i.recorded { background: var(--ok); }
+  #scenes i.stale, #scenes i.issue { background: var(--warn); }
+
+  footer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    padding: 14px 16px 18px; border-top: 1px solid var(--line); }
+  footer button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 14px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+  footer button:hover:not(:disabled) { border-color: var(--accent); }
+  footer button:disabled { opacity: .4; cursor: default; }
+  #record { background: var(--rec); border-color: var(--rec); font-weight: 600; min-width: 150px; justify-content: center; }
+  #record kbd { color: #fff; border-color: rgba(255, 255, 255, .5); }
+  footer select { font: inherit; font-size: 13px; color: var(--muted); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px; max-width: 220px; }
+  .spacer { width: 16px; }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    #stage, #result, #scenes { grid-column: 1; justify-self: center; }
+    #stage { height: auto; width: 100%; }
+  }
+</style>
+</head>
+<body>
+  <section id="prompt">
+    <div id="text"></div>
+    <textarea id="editor" spellcheck="true"></textarea>
+    <div id="rec"><span class="dot"></span><span id="rec-label"></span></div>
+  </section>
+
+  <main>
+    <nav id="scenes"></nav>
+    <div id="stage">
+      <video id="preview" autoplay muted playsinline></video>
+      <div id="guide"></div>
+      <div id="countdown"></div>
+      <div id="meter"><span></span></div>
+      <div id="media-error"></div>
+    </div>
+    <div id="result"></div>
+  </main>
+
+  <footer>
+    <button id="prev" title="Previous scene">← <kbd>←</kbd></button>
+    <button id="record"><span id="record-label">Record</span> <kbd>space</kbd></button>
+    <button id="play" title="Play the cleaned-up take">Play <kbd>P</kbd></button>
+    <button id="edit" title="Change this scene's text">Edit text <kbd>E</kbd></button>
+    <button id="next" title="Next scene"><kbd>→</kbd> →</button>
+    <span class="spacer"></span>
+    <select id="camera" title="Camera"></select>
+    <select id="mic" title="Microphone"></select>
+    <button id="done" title="Close the teleprompter">Done</button>
+  </footer>
+
+<script>
+const $ = selector => document.querySelector(selector)
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+const app = {
+  scenes: [], notes: [], face: true, takes: false, index: 0,
+  phase: 'idle', // idle | counting | recording | processing | editing
+  stream: null, recorder: null, chunks: [], startedAt: 0, result: null, audio: null
+}
+const scene = () => app.scenes[app.index]
+
+async function load () {
+  Object.assign(app, await (await fetch('/api/state')).json())
+  render()
+}
+
+function setPhase (phase) {
+  app.phase = phase
+  document.body.className = phase
+  render()
+}
+
+function render () {
+  const current = scene()
+  if (!current) return
+  const issues = app.notes.filter(note => note.scene === current.id && note.kind !== 'fixed')
+  const marked = new Set()
+  $('#text').innerHTML = current.text.split(/(\s+)/).map(token => {
+    const issue = issues.find(note => !marked.has(note) &&
+      token.toLowerCase().replace(/^\W+/, '').startsWith(note.cue.toLowerCase()))
+    if (!issue) return escape(token)
+    marked.add(issue)
+    return `<mark>${escape(token)}</mark>`
+  }).join('')
+  $('#text').classList.toggle('dim', app.phase === 'counting')
+
+  $('#scenes').innerHTML = app.scenes.map((s, i) => {
+    const issue = app.notes.some(note => note.scene === s.id && ['late', 'missing'].includes(note.kind))
+    return `<button data-index="${i}" class="${i === app.index ? 'current' : ''}">` +
+      `<i class="${s.status}${issue ? ' issue' : ''}"></i>${escape(s.id)}</button>`
+  }).join('')
+
+  const label = { kokoro: 'not recorded yet', recorded: `recorded, ${current.length?.toFixed(1)}s`,
+    stale: 'text changed since this take: record it again' }[current.status]
+  $('#rec-label').textContent = {
+    counting: 'get ready…', recording: 'recording: space to stop, Esc to discard', processing: 'listening back…'
+  }[app.phase] || `${app.index + 1} / ${app.scenes.length} · ${current.id} · ${label}`
+
+  $('#record-label').textContent = { counting: 'Cancel', recording: 'Stop', processing: 'Working…' }[app.phase] ||
+    (current.status === 'kokoro' ? 'Record' : 'Retake')
+  const busy = ['counting', 'recording', 'processing'].includes(app.phase)
+  $('#record').disabled = app.phase === 'processing' || app.phase === 'editing' || !app.stream
+  for (const id of ['#prev', '#next', '#edit', '#done', '#camera', '#mic']) $(id).disabled = busy
+  $('#play').disabled = busy || current.status === 'kokoro'
+  $('#prev').disabled ||= app.index === 0
+  $('#next').disabled ||= app.index === app.scenes.length - 1
+  $('#edit').firstChild.textContent = app.phase === 'editing' ? 'Save text ' : 'Edit text '
+  renderResult(current)
+}
+
+function renderResult (current) {
+  if (app.phase === 'processing') { $('#result').innerHTML = '<div class="note">Transcribing and checking the timing…</div>'; return }
+  const notes = app.notes.filter(note => note.scene === current.id || note.scene === null)
+  const parts = []
+  if (app.result?.error) parts.push(`<div class="note error">${escape(app.result.error)}</div>`)
+  for (const note of notes) parts.push(`<div class="note ${note.kind}">${describe(note)}</div>`)
+  if (current.status !== 'kokoro' && !notes.some(note => note.kind !== 'fixed')) {
+    parts.push(app.takes
+      ? '<div class="note good">The timing fits the recorded browser actions.</div>'
+      : '<div class="note">No browser takes yet, so the timing is not checked.</div>')
+  }
+  if (app.result?.transcript && app.result.scene === current.id) {
+    parts.push(`<div class="note heard">Heard: “${escape(app.result.transcript)}”</div>`)
+  }
+  $('#result').innerHTML = parts.join('')
+}
+
+function describe (note) {
+  const seconds = `${note.seconds.toFixed(1)}s`
+  const cue = `“${escape(note.cue)}”`
+  if (note.kind === 'late' && note.cue === 'the end of the scene') {
+    return `This scene ends ${seconds} before its actions do. A slower read fills the gap; otherwise the video plays on quietly.`
+  }
+  return {
+    late: `${seconds} too fast before ${cue}: the screen isn't there yet. Leave more room before that word, or retake.`,
+    missing: `Didn't hear ${cue}, which cues an action. Say it, or change the text and the scenario.`,
+    fixed: `${seconds} ahead before ${cue}, absorbed by speeding up the action and pausing at a break.`,
+    error: escape(note.cue)
+  }[note.kind]
+}
+
+// -- camera and microphone ------------------------------------------------------------------
+
+async function startMedia () {
+  app.stream?.getTracks().forEach(track => track.stop())
+  const exact = id => id ? { exact: id } : undefined
+  try {
+    app.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { deviceId: exact($('#mic').value), echoCancellation: false, noiseSuppression: false,
+        autoGainControl: false, channelCount: 1 },
+      video: app.face && { deviceId: exact($('#camera').value), width: { ideal: 1280 }, height: { ideal: 720 },
+        frameRate: { ideal: 30 } }
+    })
+  } catch (error) {
+    app.stream = null
+    $('#media-error').style.display = 'grid'
+    $('#media-error').textContent = `No camera or microphone: ${error.message}. Allow access in the address bar, ` +
+      'and in System Settings → Privacy & Security for this browser.'
+    render()
+    return
+  }
+  $('#media-error').style.display = 'none'
+  $('#preview').srcObject = app.face ? app.stream : null
+  await listDevices()
+  meter(app.stream)
+  render()
+}
+
+async function listDevices () {
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  const fill = (select, kind, track) => {
+    const active = track?.getSettings().deviceId
+    select.innerHTML = devices.filter(d => d.kind === kind)
+      .map(d => `<option value="${d.deviceId}" ${d.deviceId === active ? 'selected' : ''}>${escape(d.label || kind)}</option>`).join('')
+  }
+  fill($('#mic'), 'audioinput', app.stream.getAudioTracks()[0])
+  if (app.face) fill($('#camera'), 'videoinput', app.stream.getVideoTracks()[0])
+}
+
+let meterContext
+function meter (stream) {
+  meterContext?.close()
+  meterContext = new AudioContext()
+  const analyser = meterContext.createAnalyser()
+  analyser.fftSize = 1024
+  meterContext.createMediaStreamSource(stream).connect(analyser)
+  const samples = new Float32Array(analyser.fftSize)
+  const bar = $('#meter span')
+  const context = meterContext
+  const tick = () => {
+    if (context.state === 'closed') return
+    analyser.getFloatTimeDomainData(samples)
+    let peak = 0
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+    bar.style.width = `${Math.min(100, Math.sqrt(peak) * 100)}%`
+    bar.classList.toggle('clip', peak > 0.98)
+    requestAnimationFrame(tick)
+  }
+  tick()
+}
+
+// -- takes ----------------------------------------------------------------------------------
+
+function mimeType () {
+  const candidates = app.face
+    ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+    : ['audio/webm;codecs=opus', 'audio/webm']
+  return candidates.find(type => MediaRecorder.isTypeSupported(type))
+}
+
+async function record () {
+  app.audio?.pause()
+  app.result = null
+  app.chunks = []
+  // Recording starts with the countdown, so the first syllable is never clipped; the take is trimmed to the speech.
+  app.recorder = new MediaRecorder(app.stream, { mimeType: mimeType(), audioBitsPerSecond: 192000,
+    videoBitsPerSecond: 5000000 })
+  app.recorder.ondataavailable = event => app.chunks.push(event.data)
+  app.recorder.start(250)
+  setPhase('counting')
+  for (const n of [3, 2, 1]) {
+    $('#countdown').textContent = n
+    await sleep(1000)
+    if (app.phase !== 'counting') return
+  }
+  app.startedAt = performance.now()
+  setPhase('recording')
+  timer()
+}
+
+function timer () {
+  if (app.phase !== 'recording') return
+  $('#rec-label').textContent = `recording ${((performance.now() - app.startedAt) / 1000).toFixed(1)}s: ` +
+    'space to stop, Esc to discard'
+  setTimeout(timer, 100)
+}
+
+function discard () {
+  app.recorder.onstop = null
+  app.recorder.stop()
+  setPhase('idle')
+}
+
+function stop () {
+  const current = scene()
+  app.recorder.onstop = async () => {
+    setPhase('processing')
+    const blob = new Blob(app.chunks, { type: app.recorder.mimeType })
+    const response = await fetch(`/api/take/${encodeURIComponent(current.id)}`, { method: 'POST', body: blob })
+    app.result = { ...(await response.json()), scene: current.id }
+    await load()
+    setPhase('idle')
+  }
+  app.recorder.stop()
+}
+
+function play () {
+  app.audio?.pause()
+  app.audio = new Audio(`/audio/${encodeURIComponent(scene().id)}?${Date.now()}`)
+  app.audio.play()
+}
+
+async function toggleEdit () {
+  if (app.phase === 'editing') {
+    const response = await fetch(`/api/text/${encodeURIComponent(scene().id)}`, {
+      method: 'POST', body: JSON.stringify({ text: $('#editor').value })
+    })
+    Object.assign(app, await response.json())
+    setPhase('idle')
+  } else {
+    $('#editor').value = scene().text
+    setPhase('editing')
+    $('#editor').focus()
+  }
+}
+
+function go (index) {
+  app.index = Math.max(0, Math.min(app.scenes.length - 1, index))
+  app.result = null
+  app.audio?.pause()
+  render()
+}
+
+function primary () {
+  if (app.phase === 'counting') discard()
+  else if (app.phase === 'recording') stop()
+  else if (app.phase === 'idle' && app.stream) record()
+}
+
+// A focused button would also fire on the Space shortcut, so buttons never take focus.
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault() })
+$('#record').onclick = primary
+$('#play').onclick = play
+$('#edit').onclick = toggleEdit
+$('#prev').onclick = () => go(app.index - 1)
+$('#next').onclick = () => go(app.index + 1)
+$('#camera').onchange = startMedia
+$('#mic').onchange = startMedia
+$('#scenes').onclick = event => {
+  const button = event.target.closest('button')
+  if (button && !['counting', 'recording', 'processing'].includes(app.phase)) go(Number(button.dataset.index))
+}
+$('#done').onclick = async () => {
+  app.stream?.getTracks().forEach(track => track.stop())
+  await fetch('/api/done', { method: 'POST' })
+  document.body.innerHTML = '<p style="margin:auto;color:var(--muted)">Done. You can close this window.</p>'
+  window.close()
+}
+
+document.addEventListener('keydown', event => {
+  if (app.phase === 'editing') {
+    if (event.key === 'Escape') setPhase('idle')
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) toggleEdit()
+    return
+  }
+  if (event.target.tagName === 'SELECT') return
+  const busy = ['counting', 'recording', 'processing'].includes(app.phase)
+  if (event.code === 'Space') { event.preventDefault(); primary() }
+  else if (event.key === 'Escape' && (app.phase === 'counting' || app.phase === 'recording')) discard()
+  else if (busy) return
+  else if (event.key === 'ArrowRight') go(app.index + 1)
+  else if (event.key === 'ArrowLeft') go(app.index - 1)
+  else if (event.key.toLowerCase() === 'p' && scene().status !== 'kokoro') play()
+  else if (event.key.toLowerCase() === 'e') { event.preventDefault(); toggleEdit() }
+})
+
+load().then(() => {
+  if (!app.face) {
+    $('#stage').classList.add('voice-only')
+    $('#guide').remove()
+    $('#preview').remove()
+    $('#camera').remove()
+  }
+  startMedia()
+})
+</script>
+</body>
+</html>

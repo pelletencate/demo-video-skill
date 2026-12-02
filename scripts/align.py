@@ -34,7 +34,8 @@ def align(model, wav, script, language="en"):
     pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", str(wav), "-f", "f32le", "-ac", "1", "-ar", "16000", "-"],
                          capture_output=True, check=True).stdout
     segments, _ = model.transcribe(np.frombuffer(pcm, np.float32), language=language, initial_prompt=script,
-                                   word_timestamps=True, condition_on_previous_text=False, vad_filter=False)
+                                   word_timestamps=True, condition_on_previous_text=False,
+                                   vad_filter=True)  # without it, whisper invents speech in noise
     heard = []
     for word in (w for segment in segments for w in segment.words if w.word.strip()):
         if word.word.startswith("-") and heard:  # "forty-eight" comes back as "forty" and "-eight"
