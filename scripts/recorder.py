@@ -26,6 +26,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from timing import cue_time, narration_length
+
 PAUSE_AFTER_SCENE = 1.2   # breathing room after each scene's narration ends
 LEAD = 0.25               # the recorder starts a beat after `record start` returns
 TIMED = os.environ.get("DEMO_TIMED") == "1"
@@ -72,9 +74,7 @@ class Scene:
         self.take, self.id = take, scene_id
         tts = take.demo.workdir / "tts"
         self.words = json.loads((tts / f"{scene_id}.words.json").read_text())
-        self.length = float(subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(tts / f"{scene_id}.wav")],
-            capture_output=True, text=True, check=True).stdout)
+        self.length = narration_length(tts / f"{scene_id}.wav")
 
     def __enter__(self):
         self.t0 = time.monotonic()
@@ -84,20 +84,23 @@ class Scene:
 
     def cue_time(self, word, nth=0):
         """Seconds into the scene at which the narrator starts the nth word beginning with `word`."""
-        hits = [w for w in self.words if w["w"].strip().lower().startswith(word.lower())]
-        if len(hits) <= nth:
-            raise ValueError(f"{self.id}: no occurrence {nth} of {word!r} in the narration")
-        return hits[nth]["s"]
+        return cue_time(self.words, word, nth, self.id)
 
     def at(self, word, offset=0.0, nth=0):
         """Waits until the narration reaches the nth word starting with `word` (punctuation is its own token)."""
-        self.until(self.cue_time(word, nth) + offset)
+        self._hold(self.cue_time(word, nth) + offset, cue={"word": word, "nth": nth, "offset": offset})
 
     def until(self, seconds):
-        """Lets the narration reach `seconds` into the scene: a sleep when timed, a logged hold point otherwise."""
+        """Lets the narration reach `seconds` into the scene. Prefer `at`: a hold on a cue word survives a new voice,
+        while this one only keeps its place relative to the narration's length."""
+        self._hold(seconds, length=self.length)
+
+    def _hold(self, seconds, **ref):
+        """A sleep when timed; otherwise a hold point logged with `ref`, which assemble.py resolves against the
+        narration as it is then."""
         if not TIMED:
             time.sleep(PAINT_SETTLE)
-            self.take.holds.append({"scene": self.id, "at": self.take.video_time(), "until": seconds})
+            self.take.holds.append({"scene": self.id, "at": self.take.video_time(), "until": seconds, **ref})
             return
         delay = self.t0 + LEAD + seconds - time.monotonic()
         if delay > 0:
@@ -105,7 +108,7 @@ class Scene:
 
     def __exit__(self, exc_type, *_):
         if exc_type is None:
-            self.until(self.length + PAUSE_AFTER_SCENE)
+            self._hold(self.length + PAUSE_AFTER_SCENE, end=PAUSE_AFTER_SCENE)
 
 
 class Take:

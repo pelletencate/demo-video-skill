@@ -4,17 +4,23 @@
 
 Needs, per take, <workdir>/<take>.mp4 and either <take>.holds.json (an untimed recording) or
 <take>.timeline.json (a timed one), both written by recorder.py, and <workdir>/tts/<scene>.wav +
-.words.json (written by narrate.py). An untimed take is stretched here: the frame at each hold point
-is frozen until the narration reaches that point's cue word.
+.words.json (written by narrate.py or teleprompter.py). An untimed take is stretched here: the frame at each
+hold point is frozen until the narration reaches that point's cue word. Where the narration gets there first, the
+action before it plays faster and the narration pauses at a break (see timing.plan).
 Writes <workdir>/build/<out>.mp4 (burned-in subtitles plus a soft subtitle track) and <out>.srt.
 Burns subtitles in with Pillow images and an overlay, so ffmpeg needs no libass or drawtext.
 """
 import argparse
 import json
 import subprocess
+import sys
+import wave
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script's own directory out
+from timing import FPS, flashes, load_narration, plan  # noqa: E402
 
 # The first of these that exists is the subtitle font: macOS's system font, then Debian's and Ubuntu's DejaVu.
 # preflight.sh checks the same list.
@@ -35,7 +41,6 @@ SP = args.workdir.resolve()  # the concat lists need absolute paths
 TTS, OUT = SP / "tts", SP / "build"
 OUT.mkdir(exist_ok=True)
 W, H = map(int, args.size.split("x"))
-FPS = 30
 
 
 def run(*cmd):
@@ -47,72 +52,14 @@ def probe(path, entries="format=duration"):
                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def flashes(src):
-    """Frame ranges [first, end) where the recorder's magenta sync flash fills the screen."""
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-vf", f"fps={FPS},scale=8:5",
-                          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
-    size = 8 * 5 * 3
-    magenta = [sum(r > 200 and g < 80 and b > 200 for r, g, b in zip(*[iter(raw[i:i + size])] * 3)) > 30
-               for i in range(0, len(raw), size)]
-    runs, first = [], None
-    for frame, on in enumerate(magenta + [False]):
-        if on and first is None:
-            first = frame
-        elif not on and first is not None:
-            runs.append((first, frame))
-            first = None
-    return runs
-
-
-def plan_holds(take, src, log):
-    """Turns an untimed take's hold points into segments of recorded frames, each followed by a frozen frame.
-
-    Logged times are mapped onto the video through the two sync flashes, which are cut out.
-    Returns ([[first_frame, end_frame, hold_frames], ...], {scene: start seconds in the stretched take}).
-    """
-    runs = flashes(src)
-    if len(runs) < 2:
-        raise SystemExit(f"{take}: expected a sync flash at each end of the recording, found {len(runs)}")
-    (open_at, opened), (close_at, _) = runs[0], runs[-1]
-    (logged_open, logged_close) = log["sync"]
-    rate = (close_at - open_at) / (logged_close - logged_open)
-
-    def frame_of(seconds):
-        return round(open_at + (seconds - logged_open) * rate)
-
-    base = cursor = opened + 2
-    segments, timeline, shift = [], {}, 0
-    for hold in log["holds"]:
-        if "start" in hold:
-            timeline[hold["scene"]] = (max(frame_of(hold["start"]), cursor) - base + shift) / FPS
-            continue
-        frame = max(frame_of(hold["at"]) - 1, cursor)
-        frames = round((timeline[hold["scene"]] + hold["until"]) * FPS) - (frame - base + shift)
-        if frames < -0.3 * FPS:
-            print(f"warning: {take}/{hold['scene']}: an action meant for {hold['until']:.1f}s into the narration "
-                  f"runs {-frames / FPS:.1f}s late; move earlier actions out of the way")
-        if frames > 0:
-            if frame > cursor:
-                segments.append([cursor, frame, frames])
-                cursor = frame
-            elif segments:
-                segments[-1][2] += frames
-            else:
-                segments.append([cursor, cursor + 1, frames])
-                cursor += 1
-            shift += frames
-    # Seeking rounds to whole frames, so a cut right at the closing flash keeps its first frame; stop two short.
-    segments.append([cursor, max(cursor + 1, close_at - 2), 0])
-    return segments, timeline
-
-
 def stretch(src, dst, vf, segments):
     """Encodes each segment with its frozen frame, then joins them without re-encoding."""
     parts = []
-    for i, (first, end, frames) in enumerate(segments):
+    for i, (first, end, frames, speed) in enumerate(segments):
         part = OUT / f"{dst.stem}.part{i:03}.mp4"
         run("ffmpeg", "-v", "error", "-y", "-ss", f"{first / FPS:.4f}", "-t", f"{(end - first) / FPS:.4f}", "-i", src,
-            "-vf", f"{vf},fps={FPS},tpad=stop_mode=clone:stop_duration={frames / FPS:.4f},format=yuv420p",
+            "-vf", f"setpts=(PTS-STARTPTS)/{speed:.4f},{vf},fps={FPS},"
+                   f"tpad=stop_mode=clone:stop_duration={frames / FPS:.4f},format=yuv420p",
             "-c:v", "libx264", "-crf", "18", "-an", part)
         parts.append(part)
     listing = OUT / f"{dst.stem}.parts.txt"
@@ -124,7 +71,8 @@ def stretch(src, dst, vf, segments):
 
 # 1. Every take becomes WxH at 30 fps. A take of another size (a phone) is fitted onto a canvas.
 #    An untimed take is stretched to its narration on the way.
-offsets, timelines, total = {}, {}, 0.0
+narration = load_narration(SP)
+offsets, timelines, pauses, total = {}, {}, {}, 0.0
 for take in args.takes:
     src, dst = SP / f"{take}.mp4", OUT / f"{take}.mp4"
     width, height = map(int, probe(src, "stream=width,height").split(","))
@@ -135,8 +83,17 @@ for take in args.takes:
               f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color={args.canvas}")
     holds = SP / f"{take}.holds.json"
     if holds.exists():
-        segments, timelines[take] = plan_holds(take, src, json.loads(holds.read_text()))
-        stretch(src, dst, vf, segments)
+        stretched = plan(take, src, json.loads(holds.read_text()), narration)
+        timelines[take] = stretched["timeline"]
+        pauses.update(stretched["pauses"])
+        for note in stretched["notes"]:
+            if note["kind"] == "fixed":
+                print(f"{take}/{note['scene']}: absorbed {note['seconds']:.1f}s of narration running ahead "
+                      f"of {note['cue']!r}")
+            else:
+                print(f"warning: {take}/{note['scene']}: the action for {note['cue']!r} runs {note['seconds']:.1f}s "
+                      f"late; slow the narration down there or move earlier actions out of the way")
+        stretch(src, dst, vf, stretched["segments"])
     else:
         timelines[take] = json.loads((SP / f"{take}.timeline.json").read_text())
         run("ffmpeg", "-v", "error", "-y", "-i", src, "-vf", f"{vf},fps={FPS},format=yuv420p",
@@ -144,11 +101,34 @@ for take in args.takes:
     offsets[take] = total
     total += float(probe(dst))
 
-# 2. Each scene's narration starts where its take's timeline puts that scene.
-placed = [(scene, offsets[take] + start) for take in args.takes for scene, start in timelines[take].items()]
+# 2. Each scene's narration starts where its take's timeline puts that scene, with any pauses planned in 1.
+def paused_narration(scene):
+    """The scene's narration and word timings with its planned pauses inserted."""
+    wav, words = TTS / f"{scene}.wav", narration[scene]["words"]
+    if not pauses.get(scene):
+        return wav, words
+    with wave.open(str(wav)) as audio:
+        params, rate = audio.getparams(), audio.getframerate()
+        frames = audio.readframes(audio.getnframes())
+    step, chunks, last = params.sampwidth * params.nchannels, [], 0
+    for at, length in sorted(pauses[scene]):
+        cut = int(at * rate) * step
+        chunks += [frames[last:cut], bytes(int(length * rate) * step)]
+        last = cut
+    paused = OUT / f"{scene}.paused.wav"
+    with wave.open(str(paused), "wb") as audio:
+        audio.setparams(params)
+        audio.writeframes(b"".join(chunks) + frames[last:])
+    shifted = [{**word, **{key: word[key] + sum(length for at, length in pauses[scene] if at <= word["s"])
+                           for key in ("s", "e")}} for word in words]
+    return paused, shifted
+
+
+placed = [(scene, offsets[take] + start, *paused_narration(scene))
+          for take in args.takes for scene, start in timelines[take].items()]
 inputs, filters = [], []
-for i, (scene, at) in enumerate(placed):
-    inputs += ["-i", TTS / f"{scene}.wav"]
+for i, (scene, at, wav, _) in enumerate(placed):
+    inputs += ["-i", wav]
     ms = int(at * 1000)
     filters.append(f"[{i}:a]aresample=48000,adelay={ms}|{ms}[a{i}]")
 filters.append("".join(f"[a{i}]" for i in range(len(placed))) +
@@ -159,9 +139,9 @@ run("ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filters)
 
 # 3. Subtitle cues: a sentence, or a clause once it passes ~55 characters. At most ~80 per cue.
 def raw_cues():
-    for scene, at in placed:
+    for _, at, _, words in placed:
         cue = []
-        for word in json.loads((TTS / f"{scene}.words.json").read_text()):
+        for word in words:
             cue.append(word)
             text = "".join(w["w"] for w in cue).strip()
             token = word["w"].strip()
@@ -249,5 +229,5 @@ run("ffmpeg", "-v", "error", "-y",
     "-c:v", "libx264", "-crf", "20", "-c:a", "copy", "-c:s", "mov_text",
     "-metadata:s:s:0", "language=eng", "-movflags", "+faststart", video)
 print(f"{video}: {total:.1f}s, {len(cues)} subtitle cues")
-for first, end in flashes(video):
+for first, end in flashes(video, cache=False):
     print(f"warning: a sync flash survived at {first / FPS:.2f}s ({end - first} frames); trim that take's ends")
