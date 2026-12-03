@@ -137,7 +137,7 @@ Tell the user, briefly, before they start:
 
 - the text sits under the camera, so reading it looks like looking into the lens; line their face up in the circle, which is exactly what the bubble shows; pick the same mic as the room profile;
 - the strip under the stage shows what happens on screen in this scene, step by step: read it first, then say it in their own words, or hold **T** and tell Claude what they want to say, or how it should sound;
-- **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it), and confirms the cues once Claude has said they fit; **R** records again; **Esc** discards; arrows move between scenes; **P** plays the processed take; **E** edits the text;
+- **Space** records after a 3-second countdown and stops (the first take puts the page full-screen; **F** toggles it), and confirms the cues once Claude has said they fit; **R** records again; **Backspace** discards a take; arrows move between scenes; **P** plays the processed take; **E** edits the text and **⌘/Ctrl+Enter** saves it;
 - **-** and **+** change the text size; long text scrolls during a take so the line being read stays near the top, with the line just read above it, and **[** and **]** slow that scrolling down or speed it up (both settings stick in that browser);
 - stay quiet during the countdown: it is the noise sample for that take;
 - read at a natural pace, and after the last word keep looking at the camera for a moment before stopping: that moment covers the gap until the next scene;
