@@ -53,6 +53,12 @@ else
   fi
 fi
 
+# Only the user's own voice (teleprompter.py) needs this, so it warns instead of blocking.
+if [[ -z "${DEMO_VIDEO_VENV:-}" ]] && ! ls "${HF_HOME:-$HOME/.cache/huggingface}/hub" 2>/dev/null | grep -qi whisper; then
+  curl -s -o /dev/null --max-time 5 https://huggingface.co ||
+    warn+=("no network access to huggingface.co for the speech model; recording in the user's own voice is unavailable")
+fi
+
 command -v espeak-ng >/dev/null ||
   warn+=("espeak-ng is missing; unknown words such as product names may be mispronounced")
 has_font=""

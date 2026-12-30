@@ -8,6 +8,10 @@ dependencies = [
   "kokoro==0.9.4",
   # misaki loads this spaCy model and installs it with pip on first use when it is missing.
   "en-core-web-sm",
+  # Word timestamps for narration recorded by a person (align.py, teleprompter.py).
+  "faster-whisper",
+  # Spectral noise reduction from a noise sample, for narration a person recorded (voice_chain.py).
+  "noisereduce",
   "numpy",
   "pillow",
   "soundfile",

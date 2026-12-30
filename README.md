@@ -3,14 +3,16 @@
 A [Claude Code](https://claude.com/claude-code) skill that turns a web app feature into a narrated, subtitled demo video. Claude scripts real interactions in a real browser, writes and voices the narration, and burns in subtitles. Everything runs locally.
 
 - **Browser:** [agent-browser](https://github.com/vercel-labs/agent-browser) drives and records the page.
-- **Voice:** [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) renders the narration, with per-word timestamps.
+- **Voice:** [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) renders the narration, with per-word timestamps. Or you read it yourself off a browser teleprompter, optionally on camera, and [faster-whisper](https://github.com/SYSTRAN/faster-whisper) finds each word.
 - **Assembly:** ffmpeg and Pillow join the takes, place the narration and burn in the subtitles.
 
 ## How it works
 
-The narration is the clock. The voiceover is rendered first, and every browser action is cued to the word that talks about it.
+The narration is the clock, and the scenario names its steps, not words. Each step of a scene is a *beat* (`s.beat("open_filters", "click the Filters button")`); which word of the narration it waits for is decided afterwards and kept in `cues.json`.
 
-Recording doesn't wait for the narration. Actions run back to back, and each cue is logged as a hold point. Assembly then freezes the frame at each hold point until the narration reaches that word. A two-minute video records in under a minute, and a broken step fails within seconds.
+Recording doesn't wait for the narration, and doesn't need one. Actions run back to back, and each beat is logged as a hold point, with a screenshot and the pointer's position for the teleprompter's storyboard. Assembly then freezes the frame at each hold point until the narration reaches the word placed on that beat. A two-minute video records in under a minute, and can record while the script is still being written.
+
+Holds are stored by beat (or cue word), not by second, so the voice can change after the browser is recorded. The script is written scene by scene with the agent: it proposes a text from the scene's intent and beats, you answer by talking (hold a key) or just record your own words, and what you said is the script. The agent then checks that the words fit the beats, you confirm, and the words are placed. Kokoro goes through the same loop, with the agent's script read by the machine.
 
 A magenta flash at each end of a take lines the recording's clock up with the logged cues. The pointer glides between targets and scrolls are animated, so every motion is recorded in full before a frame is frozen.
 
@@ -19,7 +21,7 @@ A magenta flash at each end of a take lines the recording's clock up with the lo
 Clone it into your skills directory:
 
 ```bash
-git clone https://github.com/GetOccasion/demo-video-skill ~/.claude/skills/demo-video
+git clone https://github.com/pelletencate/demo-video-skill ~/.claude/skills/demo-video
 ```
 
 Then ask Claude Code for a demo video of a feature. The skill checks its own requirements first (`scripts/preflight.sh`):
@@ -31,6 +33,7 @@ Then ask Claude Code for a demo video of a feature. The skill checks its own req
 - Network access to Hugging Face the first time, to download the Kokoro model
 - A subtitle font: macOS's system font or DejaVu Sans (`fonts-dejavu-core` on Debian and Ubuntu), or `--font`
 - Optional: `espeak-ng`, for better pronunciation of unusual words
+- For your own voice: a camera and microphone, a browser, and network access to Hugging Face once, for the speech model
 
 ## Preinstall it in an image
 
@@ -53,8 +56,14 @@ With `DEMO_VIDEO_VENV` set, `scripts/python` runs that environment with Hugging 
 - `scripts/preflight.sh`: checks everything above before any work starts.
 - `scripts/python`: runs the Python scripts on the locked environment, or a preinstalled one.
 - `scripts/narrate.py`: renders each scene's narration and its word timings.
-- `scripts/recorder.py`: the scenario API (`Demo`, takes, scenes, cues, menu helpers).
-- `scripts/assemble.py`: freezes frames to the narration, adds subtitles and audio.
+- `scripts/teleprompter.py` and `teleprompter.html`: record the narration in your own voice, and your face, one scene per take; shows each scene's storyboard and talks to the agent.
+- `scripts/tp.py`: the agent's side of the teleprompter: watch events, propose a script, give a verdict, place beats.
+- `scripts/align.py`: word timings for recorded narration, with faster-whisper.
+- `scripts/voice_chain.py`: turns a take into narration: noise reduction, the room's band compressors, compression, loudness, fades.
+- `scripts/room.py`: room profiles: measures a room with a sweep (and a phone at the mouth), learns from the takes, re-processes them.
+- `scripts/timing.py`: where each beat or cue falls in the narration, how a take is stretched to fit it, and `cues.json`.
+- `scripts/recorder.py`: the scenario API (`Demo`, takes, scenes, beats, menu helpers) and the storyboard.
+- `scripts/assemble.py`: freezes frames to the narration, adds subtitles, audio and the face bubble.
 - `scripts/fetch_model.py`: puts a pinned revision of the Kokoro model in a Hugging Face cache.
 - `references/example_scenario.py`: a full example scenario for a fictional app.
 
