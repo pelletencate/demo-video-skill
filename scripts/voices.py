@@ -4,7 +4,7 @@
     bash python voices.py add <name> <recording> [--text "what is said in it"]     any audio or video file
     bash python voices.py add <name> --take <workdir> <scene>                      a take teleprompter.py recorded
 
-Clone only the voice of someone who agreed to it. Ming copies what it hears, so record 5 to 12 seconds of natural
+Clone only the voice of someone who agreed to it. Ming copies what it hears, so record 15 to 19 seconds of natural
 speech in a quiet room. A longer recording is cut at the end of a sentence. Ming also needs to know exactly what is
 said in the sample: `add` transcribes it and prints it. When a word is wrong, add the voice again with --text.
 Voices live in ${XDG_CONFIG_HOME:-~/.config}/demo-video/voices/<name>/, outside any repository.
@@ -25,7 +25,9 @@ from voice_chain import level, process  # noqa: E402
 
 VOICES = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "demo-video" / "voices"
 BUILT_IN = ("US_Emma", "US_James", "UK_George", "UK_Charlotte")
-SHORTEST, LONGEST = 4.0, 12.0  # seconds; the sample shares Ming's limited context with the speech it generates
+# Seconds. The sample shares Ming's limited context with the speech it generates: 35 s didn't fit. Of one speaker, 17 and
+# 18 s gave no dropped words in 6 readings, and 11 s gave some in 2 of 3.
+SHORTEST, LONGEST = 4.0, 19.0
 
 
 def folder_of(name):

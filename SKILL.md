@@ -109,7 +109,7 @@ A minute of speech takes one to two minutes on an M1 Pro's CPU, and longer on a 
 
 **You can't hear it, so read its `check:` lines.** Ming now and then drops or adds words. `narrate.py` listens to every scene and speaks it again when it differs from the script; what still differs is printed as `check: the script says …, heard …`. A name or number that was only spelled differently is fine. For missing or extra words, render that scene with another `--seed`, or reword the passage.
 
-**A clone of the user's voice.** Only clone the user, or someone who the user says agreed to it. `voices.py list` shows the saved voices; ask which to use, or make one from 5 to 12 seconds of natural speech in a quiet room:
+**A clone of the user's voice.** Only clone the user, or someone who the user says agreed to it. `voices.py list` shows the saved voices; ask which to use, or make one from 15 to 19 seconds of natural speech in a quiet room:
 
 ```bash
 export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/voices.py add "<name>" <recording>              # any audio or video file
