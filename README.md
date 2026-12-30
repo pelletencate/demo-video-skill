@@ -21,7 +21,7 @@ A magenta flash at each end of a take lines the recording's clock up with the lo
 Clone it into your skills directory:
 
 ```bash
-git clone https://github.com/GetOccasion/demo-video-skill ~/.claude/skills/demo-video
+git clone https://github.com/pelletencate/demo-video-skill ~/.claude/skills/demo-video
 ```
 
 Then ask Claude Code for a demo video of a feature. The skill checks its own requirements first (`scripts/preflight.sh`):

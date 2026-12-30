@@ -25,7 +25,7 @@ It checks for `agent-browser` and a Chrome for it, `ffmpeg`/`ffprobe` with libx2
 
 ### 1. Understand the feature and pick the story
 
-Read the branch diff, the plan or PR description and the feature's user-facing copy (i18n files, tooltips, help text). The tooltips usually define the columns and options better than anything else — the narration should agree with them word for word on what a number means.
+Read what describes the feature: its user-facing copy (labels, tooltips, help pages) and, when you have the source, the diff and the plan or PR description. Without the source, explore the running app. The tooltips usually define the columns and options better than anything else — the narration should agree with them word for word on what a number means.
 
 Pick a protagonist (a fictional business that would really use the feature) and a question the feature answers for them. A demo that walks one concrete scenario from question to answer beats a tour of every control.
 
@@ -35,10 +35,10 @@ Ask the user only what changes the video: audience (customers or the team) and t
 
 Empty or random data makes a feature look broken. Build data whose numbers make each point on screen obvious: edge cases visible on the first screen, totals that change visibly when an option flips.
 
-- **Isolate it.** Seed a separate database, and run the app on its own port; never reuse the user's dev data. Look for the project's own conventions first (CLAUDE.md, guides on worktrees and dev servers, seed directories). If the project has a seed framework, write a reusable, per-industry demo seed in it (e.g. `db/seeds/demos/bike_shop.rb`) rather than a one-off script — the next demo then costs nothing. Ask before committing it.
+- **Isolate it.** Never record on the user's real or everyday development data. When you can run the app, give it its own data store and port; for a hosted app, use a test account, workspace or staging site the user names. Look for the project's own conventions first (agent instructions, setup guides, existing sample data). If the project has a way to load sample data, add a reusable demo data set to it rather than a one-off script — the next demo then costs nothing. Ask before committing it. When there is no other way in, enter the data through the app's own screens.
 - **Date everything relative to today**, so the demo never goes stale.
-- **History needs time travel.** Apps refuse to create orders or bookings in the past; create each record at the moment it would really have been created (e.g. Rails `travel_to`). Watch for state that ignores the travelled clock: values memoized on an instance loaded before travelling, and status columns computed at creation. Reload and refresh them inside the travel block.
-- **Snapshot the empty schema** (e.g. `createdb -T`) so reseeding after a fix is a drop-and-copy, not a migration.
+- **History needs time travel.** Many apps refuse to create records in the past, or stamp them with the current time. Where the app's test tools can fake the clock, create each record at the moment it would really have been created, and watch for values that were cached or computed before the clock moved. Where they can't, use an import or pick a story that needs no history.
+- **Make it repeatable.** Keep a snapshot of the clean starting state, or a script that restores it, so a retake after a fix starts from the same data.
 - Then open the page and check every number you plan to mention.
 
 ### 3. Outline the scenes
@@ -46,14 +46,14 @@ Empty or random data makes a feature look broken. Build data whose numbers make 
 Write `DEMO/scenes.json`: `[{"id": "01_intro", "intent": "…"}, …]`. One scene per idea, 10–15 scenes, ids sorted in playing order. The `intent` is one line: what is shown and the one claim the scene makes. There is no script yet; it is written scene by scene in step 6, with the user.
 
 - **Open with the feature, and what it answers.** The first scene names the feature and the question only it answers; check the app's sibling features (other reports, other settings pages) before settling on it.
-- **Write for the stated audience.** A customer demo shows what they can do; an internal demo for marketing or account management also covers how it decides things, how to turn it on, its limits, and what to tell a customer who asks.
+- **Write for the stated audience.** A customer demo shows what they can do; an internal demo for colleagues also covers how it decides things, how to turn it on, its limits, and what to tell a customer who asks.
 - **Name what is on screen, when it is on screen.** A scene should not need a filter value, menu option or record before the viewer can see it: put the menu-opening beat before the one that picks from it.
 
 **Review the outline with the user when the session is interactive** — they are at the keyboard and answering. Show one line per scene plus any claims you are unsure of, and revise until they are happy; this is the cheapest moment to change the story. Skip the review when running as a subagent, or when the user asked for the whole thing without check-ins; then say in the final report that the outline is in `DEMO/scenes.json`.
 
 ### 4. Dry-run every interaction
 
-Before recording, drive each step once with `agent-browser` and take a screenshot. This finds what will break on camera: wrong routes, elements covered by overlays, menus that submit on close, a layout that shifts when a badge appears. Snapshot refs (`@e12`) change on every page load, so use stable CSS selectors (ids, `dom_id`s, `name=`) in the scenario. Prefer them over `demo.click_role`: the helpers glide the pointer to a selector's element before acting, but agent-browser gives no position for a role, so a role click makes the pointer jump.
+Before recording, drive each step once with `agent-browser` and take a screenshot. This finds what will break on camera: wrong routes, elements covered by overlays, menus that submit on close, a layout that shifts when a badge appears. Snapshot refs (`@e12`) change on every page load, so use stable CSS selectors (ids, `data-testid`s, `name=`) in the scenario. Prefer them over `demo.click_role`: the helpers glide the pointer to a selector's element before acting, but agent-browser gives no position for a role, so a role click makes the pointer jump.
 
 Hide dev-only overlays (profilers, debug bars) and clear one-time flashes such as "Logged in as…" by loading the page twice before the take starts (`demo.prime(url)`).
 
@@ -68,7 +68,7 @@ A scenario is a short Python script in `DEMO` using `SCRIPTS/recorder.py`. Start
 **Let the viewer read every menu.** A list that opens and closes within a second shows nothing. Use the helpers, which dwell on the open list and rest the pointer on the option before choosing it:
 
 - `demo.pick(open_trigger, option_selector)` for custom HTML menus.
-- Pass `scene=s, beat="choose_listing", describe="choose Listing in the Group by menu"` to either helper to land the pointer on the option as the narrator gets to that beat; the menu opens about two seconds before. The narrator needs two seconds of words before that beat in the same scene, with no slow action in between: assembly prints `warning: … runs …s late` when there aren't, and the fix is in the words ("The third choice in that menu splits it…" rather than "Or split it…") or in moving the slow action to the previous scene.
+- Pass `scene=s, beat="choose_status", describe="choose Status in the Group by menu"` to either helper to land the pointer on the option as the narrator gets to that beat; the menu opens about two seconds before. The narrator needs two seconds of words before that beat in the same scene, with no slow action in between: assembly prints `warning: … runs …s late` when there aren't, and the fix is in the words ("The third choice in that menu splits it…" rather than "Or split it…") or in moving the slow action to the previous scene.
 - `demo.pick_native(select_selector, label)` for a native `<select>`. A headless recording never draws a native select's popup, so this draws a stand-in list from the select's real options, points at the choice, then selects it.
 
 **One viewport per take.** A take whose viewport changes mid-recording comes out distorted. Record a phone segment as its own take (`demo.viewport(390, 844)`); assembly fits it onto a canvas. A short closing take after it returns to desktop.
@@ -178,13 +178,12 @@ export DEMO=…; ffmpeg -i $DEMO/build/<name>.mp4 -map 0:a -af volumedetect -f n
 
 In the grid, confirm that every scene shows what its narration describes, the subtitles and the face bubble never cover the thing being pointed at, and no frame catches a half-loaded page or an error. Grab single frames at the cue times (`-ss <t>`) for the moments that matter.
 
-Then stop the dev server and hand the video over: on the user's own machine, copy it somewhere they can find it and `open` it; elsewhere, give its path, or attach it to the pull request if a tool of yours does that. When you report back, say what you could not verify (audio by ear) and list any shortcuts taken, such as a stand-in menu.
+Then stop whatever you started for the demo and hand the video over: on the user's own machine, copy it somewhere they can find it and `open` it; elsewhere, give its path, or attach it to the pull request if a tool of yours does that. When you report back, say what you could not verify (audio by ear) and list any shortcuts taken, such as a stand-in menu.
 
 ## Pitfalls already paid for
 
 - `agent-browser click` fails with "covered by" while a page still settles. `recorder.ab` retries; a failure that survives the retries is real, so fix the selector.
 - Menus that submit when they close, such as checklists that submit on Escape, take a few seconds to reload. Wait for that before the next click, or that click lands on a moved button.
-- Overmind refuses to start over a stale `.overmind.sock`. Remove the socket only after confirming nothing answers on it (`overmind status`).
 - Long scratchpad paths overflow Unix socket limits; don't point sockets there.
 - Whisper invents sentences in noise or silence ("…link in the description below…"). `align.py` filters non-speech out first; if the page's "Heard:" line doesn't match what was said, check the microphone selection.
 - A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, where the browser asks for access itself. `room.py measure` records with ffmpeg, so the terminal needs microphone access.
