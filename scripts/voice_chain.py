@@ -80,3 +80,13 @@ def process(source, destination, bands=(), start=0.0, length=None):
                 f"alimiter=limit=0.84:level=false,afade=t=in:d={FADE},afade=t=out:st={length - FADE:.3f}:d={FADE}"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(clean),
                         "-af", final, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(destination)], check=True)
+
+
+def level(source, destination, start, length):
+    """Writes `destination`: `source`, from `start` for `length` seconds, at the loudness process() gives a take, for
+    speech that has no room, noise or uneven dynamics to fix."""
+    limiter = "alimiter=limit=0.84:level=false"
+    gain = f"volume={TARGET_LUFS - loudness(source, 'anull', start, length):.2f}dB,{limiter}"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(source),
+                    "-af", f"{gain},afade=t=in:d={FADE},afade=t=out:st={length - FADE:.3f}:d={FADE}",
+                    "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(destination)], check=True)

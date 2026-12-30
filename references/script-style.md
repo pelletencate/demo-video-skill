@@ -73,7 +73,7 @@ Name the control by its type and its label: "the Filters button", not "Filters";
 
 ## Numbers: digits for a person, words for the speech synthesizer
 
-Spell numbers out only for Kokoro. A narrator reading digits says them naturally, and the aligner handles it.
+Spell numbers, dates and abbreviations out only for a generated voice, which reads digits unreliably. A narrator reading digits says them naturally, and the aligner handles it.
 
 - Draft: "forty-one percent", "eighty-seven and a half percent".
 - Say: "41%", "87.5 percent", "10 seconds".

@@ -7,7 +7,7 @@
     python3 -I tp.py <workdir> verdict <scene>            JSON on stdin: {"ok": true, "map": {...}, "summary": "..."}
                                                           or {"ok": false, "problems": ["..."]}
     python3 -I tp.py <workdir> confirm <scene>            only once the person has said the cues are right
-    python3 -I tp.py <workdir> place <scene>              JSON map on stdin; no teleprompter (a narration by Kokoro)
+    python3 -I tp.py <workdir> place <scene>              JSON map on stdin; no teleprompter (a generated narration)
 
 Events, one JSON object per line of events.jsonl:
   ready                          the teleprompter is up

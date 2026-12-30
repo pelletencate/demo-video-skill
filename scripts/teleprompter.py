@@ -12,7 +12,7 @@ Writes, per scene:
 
   voice/<id>.webm         the take as recorded
   voice/<id>.json         the text it was read from, and where the speech starts and ends in the take
-  tts/<id>.wav            the speech, trimmed and processed, in place of Kokoro's (kept in tts-kokoro/)
+  tts/<id>.wav            the speech, trimmed and processed, in place of the generated one (kept in tts-generated/)
   tts/<id>.words.json     per-word timestamps (align.py)
   face/<id>.mp4           the camera, from the first word to the end of the take
 
@@ -43,14 +43,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script's own directory out
-from align import PUNCTUATION, align, load_model, transcribe  # noqa: E402
+from align import PUNCTUATION, align, load_model, transcribe, trim  # noqa: E402
 from room import bands_of  # noqa: E402
 from timing import (beat_times, check, estimate_seconds, follow_edit, forget_beats,  # noqa: E402
                     narration_length, place_beats, storyboard)
 from voice_chain import process  # noqa: E402
 
-LEAD_IN = 0.15  # seconds kept before the first word
-TAIL = 0.35     # seconds kept after the last word
 PAGE = Path(__file__).with_name("teleprompter.html")
 
 
@@ -72,7 +70,7 @@ class Rejected(Exception):
 class Studio:
     def __init__(self, workdir, face, model, language, bands):
         self.workdir, self.face, self.model, self.language, self.bands = workdir, face, model, language, bands
-        for folder in ("voice", "tts", "tts-kokoro", *(["face"] if face else [])):
+        for folder in ("voice", "tts", "tts-generated", *(["face"] if face else [])):
             (workdir / folder).mkdir(exist_ok=True)
         self.lock = threading.Lock()         # one transcription at a time
         self.files = threading.RLock()       # scenes.json, session.json, events.jsonl
@@ -129,10 +127,10 @@ class Studio:
 
     def pace(self, scene_id, status):
         """When each word of the scene starts, which the page scrolls long text by: the person's own take when there
-        is one, else Kokoro's reading; [] when unknown."""
+        is one, else the generated reading; [] when unknown."""
         own = self.workdir / "tts" / f"{scene_id}.words.json"
-        kokoro = self.workdir / "tts-kokoro" / f"{scene_id}.words.json"
-        path = next((path for path in ([own] if status != "kokoro" else [kokoro, own]) if path.exists()), None)
+        generated = self.workdir / "tts-generated" / f"{scene_id}.words.json"
+        path = next((path for path in ([own] if status != "generated" else [generated, own]) if path.exists()), None)
         if path is None:
             return []
         return [round(word["s"], 2) for word in json.loads(path.read_text()) if word["w"].strip(PUNCTUATION + " ")]
@@ -149,7 +147,7 @@ class Studio:
             meta = self.meta(scene["id"])
             text = scene.get("text", "")
             if meta is None:
-                status = "kokoro"
+                status = "generated"
             elif meta["text"] == text:
                 status = "recorded"
             else:
@@ -193,18 +191,15 @@ class Studio:
             raw.write_bytes(body)
             ffmpeg("-i", raw, "-vn", "-ac", 1, "-ar", 48000, "-c:a", "pcm_s16le", heard)
             words = align(self.model, heard, self.scene(scene_id).get("text", ""), self.language)
-            spoken = [word for word in words if word["w"].strip(PUNCTUATION + " ")]
-            if not spoken:
+            speech = trim(words, narration_length(heard))
+            if speech is None:
                 return {"error": "No speech in that take. Is the right microphone selected?"}
-            start = max(0.0, spoken[0]["s"] - LEAD_IN)
-            end = min(narration_length(heard), spoken[-1]["e"] + TAIL)
-            kokoro = self.workdir / "tts-kokoro" / f"{scene_id}.wav"
-            if (tts / f"{scene_id}.wav").exists() and self.meta(scene_id) is None and not kokoro.exists():
+            start, end, trimmed = speech
+            generated = self.workdir / "tts-generated" / f"{scene_id}.wav"
+            if (tts / f"{scene_id}.wav").exists() and self.meta(scene_id) is None and not generated.exists():
                 for suffix in (".wav", ".words.json"):
-                    shutil.copy(tts / f"{scene_id}{suffix}", kokoro.with_suffix(suffix))
+                    shutil.copy(tts / f"{scene_id}{suffix}", generated.with_suffix(suffix))
             process(heard, tts / f"{scene_id}.wav", self.bands, start, end - start)
-            trimmed = [{**word, "s": max(0.0, word["s"] - start), "e": max(0.0, word["e"] - start)}
-                       for word in words if word["s"] < end]
             (tts / f"{scene_id}.words.json").write_text(json.dumps(trimmed))
             if self.face:
                 ffmpeg("-i", raw, "-ss", f"{start:.3f}", "-an", "-vf", "fps=30,format=yuv420p",
