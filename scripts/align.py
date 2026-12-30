@@ -80,16 +80,19 @@ def differences(heard, script):
             if tag != "equal"]
 
 
-def spell(heard, script):
+def spell(heard, script, punctuate=False):
     """[{"w", "s", "e"}] for the heard words, spelled as in `script` where they line up with it; punctuation is its
-    own token."""
+    own token. With `punctuate`, for a script that was read out as written, those words take its punctuation too."""
     spoken, written, matcher = compare(heard, script)
+    marks = [text[len(text.rstrip(PUNCTUATION)):] for text, _, _ in heard]
+    printed = re.findall(rf"[\w'’-]+([{re.escape(PUNCTUATION)}]*)", script or "")
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
             spoken[i1:i2] = written[j1:j2]
+            if punctuate:
+                marks[i1:i2] = printed[j1:j2]
     words = []
-    for (text, start, end), word in zip(heard, spoken):
-        trailing = text[len(text.rstrip(PUNCTUATION)):]
+    for (_, start, end), word, trailing in zip(heard, spoken, marks):
         words.append({"w": word + ("" if trailing else " "), "s": start, "e": end})
         if trailing:
             words.append({"w": trailing + " ", "s": end, "e": end})

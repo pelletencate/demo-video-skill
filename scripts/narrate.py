@@ -120,7 +120,7 @@ def narrate(ming, whisper, scene, out, language, seed):
                 break
             seen.append(slips)
         wav, heard, slips = best
-        speech = align.trim(align.spell(heard, text), sf.info(wav).duration)
+        speech = align.trim(align.spell(heard, text, punctuate=True), sf.info(wav).duration)
         if speech is None:
             sys.exit(f"{scene['id']}: Ming said nothing in {TRIES} tries. Try another --seed.")
         start, end, words = speech
