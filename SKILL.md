@@ -107,7 +107,9 @@ It writes `tts/<id>.wav` and `tts/<id>.words.json` with per-word timestamps and 
 
 A minute of speech takes one to two minutes on an M1 Pro's CPU, and longer on a small machine; the last line says how fast and on what. On Linux it uses a GPU that has a Vulkan driver, and the CPU when there is none or Ming fails on it. A small integrated GPU can be slower than the CPU: compare one scene with `--backend cpu` and `--backend vulkan`.
 
-**You can't hear it, so read its `check:` lines.** Ming now and then drops or adds words. `narrate.py` listens to every scene and speaks it again when it differs from the script; what still differs is printed as `check: the script says …, heard …`. A name or number that was only spelled differently is fine. For missing or extra words, render that scene with another `--seed`, or reword the passage.
+**You can't hear it, so read its `check:` lines.** Ming now and then drops or adds words. `narrate.py` speaks every phrase separately, listens to it and speaks it again when it differs from the script; what still differs is printed as `check: the script says …, heard …`. A name or number that was only spelled differently is fine. For missing or extra words, render that scene with another `--seed`, or reword the passage.
+
+**Pace and pauses.** `narrate.py` cuts every phrase to its speech, adds the pauses, and slows a cloned voice towards the pace of its sample. Commas and full stops in `text` decide where it pauses, so punctuate for the ear. When the user finds it rushed or slow, use `--speed 0.95` or `--pause 1.5` instead of editing the audio.
 
 **A clone of the user's voice.** Only clone the user, or someone who the user says agreed to it. `voices.py list` shows the saved voices; ask which to use, or make one from 15 to 19 seconds of natural speech in a quiet room:
 
@@ -115,6 +117,8 @@ A minute of speech takes one to two minutes on an M1 Pro's CPU, and longer on a 
 export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/voices.py add "<name>" <recording>              # any audio or video file
 export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/voices.py add "<name>" --take $DEMO <scene>     # or a teleprompter take
 ```
+
+The energy of the sample is the energy of the clone. Someone who sounds flat reading aloud should talk freely instead; then cut out every "uh", stumble and breath at a cut, but keep the natural pauses. `voices.py` ends the sample exactly where the speech ends, because Ming goes on from there: a breath becomes a noise, and silence makes it skip phrases.
 
 Without a recording, let them read one scene on the teleprompter (6c, `--no-face`) and use that take. It prints what is said in the sample. Show that to the user: Ming needs it word for word, so when it is wrong, add the voice again with `--text "…"`. Then render with `--voice "<name>"`. The voice stays in `~/.config/demo-video/voices/` for the next demo. Play them one scene before rendering the rest: only they can tell whether it sounds like them. In the final report, say that the voice is a clone.
 

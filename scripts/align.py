@@ -99,10 +99,10 @@ def spell(heard, script, punctuate=False):
     return words
 
 
-def align(model, wav, script, language="en"):
+def align(model, wav, script, language="en", punctuate=False):
     """[{"w", "s", "e"}] for the speech in `wav`. `script` steers the transcription and fixes the spelling of what
     lines up with it; it may be empty."""
-    return spell(hear(model, wav, script, language), script)
+    return spell(hear(model, wav, script, language), script, punctuate)
 
 
 def trim(words, length):
@@ -115,6 +115,35 @@ def trim(words, length):
     return start, end, [{**word, "s": max(0.0, word["s"] - start), "e": max(0.0, word["e"] - start)}
                         for word in words if word["s"] < end]
 
+
+def syllables(text):
+    """About how many syllables `text` has."""
+    return sum(max(1, len(re.findall(r"[aeiouy]+", re.sub(r"e$", "", word)))) for word in
+               re.findall(r"[^\W\d_]+", text.lower()))
+
+
+def bounds(audio, rate, heard, quietest=38, after=0.05):
+    """(start, end) in seconds of the speech in `audio` by its sound, which whisper's word times only approximate.
+    Leaves out breaths and stray noises before the first and after the last word of `heard`. Sound more than
+    `quietest` dB below the loudest doesn't count, and `after` seconds are kept after the end."""
+    size = rate // 100
+    frames = audio[:len(audio) // size * size].reshape(-1, size)
+    levels = 20 * np.log10(np.sqrt((frames ** 2).mean(axis=1)) + 1e-9)
+    sounds = []  # stretches of sound, in seconds; gaps under 60 ms are part of a word
+    for at in np.flatnonzero(levels > levels.max() - quietest) / 100:
+        if sounds and at - sounds[-1][1] < 0.06:
+            sounds[-1][1] = at + 0.01
+        else:
+            sounds.append([at, at + 0.01])
+    first, last = heard[0][1], heard[-1][2]
+    speech = [sound for sound in sounds if sound[1] > first + 0.04 and sound[0] < last - 0.02
+              and (sound[1] - sound[0] > 0.08 or first < sound[0] and sound[1] < last)]
+    if not speech:
+        return first, last
+    end = speech[-1][1]
+    if re.search(r"[tdkpbg]e?\W*$", heard[-1][0].lower()):  # the release of a final "t" comes after a short silence
+        end = max([end, *(sound[1] for sound in sounds if 0 < sound[0] - end <= 0.12 and sound[1] - sound[0] <= 0.08)])
+    return max(0.0, speech[0][0] - 0.03), min(len(audio) / rate, end + after)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

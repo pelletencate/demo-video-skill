@@ -19,7 +19,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))  # python -I leaves the script's own directory out
-from align import TAIL, align, load_model, trim  # noqa: E402
+import numpy as np  # noqa: E402
+import soundfile as sf  # noqa: E402
+from align import TAIL, align, bounds, load_model, syllables, trim  # noqa: E402
 from timing import narration_length  # noqa: E402
 from voice_chain import level, process  # noqa: E402
 
@@ -40,6 +42,19 @@ def sample_of(name):
     if not (folder / "voice.json").exists():
         return None
     return folder / "sample.wav", json.loads((folder / "voice.json").read_text())["text"]
+
+
+def pace_of(name):
+    """Syllables per second in a saved voice's sample, without its pauses; None when it isn't known."""
+    path = folder_of(name) / "voice.json"
+    return json.loads(path.read_text()).get("pace") if name not in BUILT_IN and path.exists() else None
+
+
+def pace(words):
+    """Syllables per second of what is said in `words`, leaving out pauses."""
+    spoken = [word for word in words if syllables(word["w"])]
+    pauses = sum(gap for one, two in zip(spoken, spoken[1:]) if (gap := two["s"] - one["e"]) > 0.15)
+    return round(sum(syllables(word["w"]) for word in spoken) / (spoken[-1]["e"] - spoken[0]["s"] - pauses), 2)
 
 
 def saved():
@@ -64,7 +79,7 @@ def add(name, source, text, clean, model, language):
         wav, sample = Path(folder) / "source.wav", Path(folder) / "sample.wav"
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "48000",
                         "-c:a", "pcm_s16le", str(wav)], check=True)
-        words = align(load_model(model), wav, text, language)
+        words = align(load_model(model), wav, text, language, punctuate=bool(text))
         speech = trim(words, narration_length(wav))
         if speech is None:
             sys.exit(f"No speech in {source}.")
@@ -72,14 +87,23 @@ def add(name, source, text, clean, model, language):
         end, said = excerpt(words, start, end)
         if end - start < SHORTEST:
             sys.exit(f"Only {end - start:.1f}s of speech in {source}; a voice needs at least {SHORTEST:.0f}s.")
+        inside = [word for word in words if word["s"] < end and syllables(word["w"])]
         if clean:
             process(wav, sample, (), start, end - start)
         else:
             level(wav, sample, start, end - start)
+        # Ming goes on from how the sample ends: after a breath it starts with noise, and after even 0.05 s of silence
+        # it leaves some short phrases unsaid. So the sample ends as its last sound fades.
+        audio, rate = sf.read(sample)
+        heard = [(word["w"], word["s"] - start, word["e"] - start) for word in inside]
+        audio = audio[:int(bounds(audio, rate, heard, quietest=28, after=0.01)[1] * rate)]
+        audio[-int(0.005 * rate):] *= np.linspace(1, 0, int(0.005 * rate))
+        sf.write(sample, audio, rate, subtype="PCM_16")
         target = folder_of(name)
         target.mkdir(parents=True, exist_ok=True)
         (target / "sample.wav").write_bytes(sample.read_bytes())
-        (target / "voice.json").write_text(json.dumps({"name": name, "text": said}, ensure_ascii=False, indent=1))
+        voice = {"name": name, "text": said, "pace": pace(inside)}
+        (target / "voice.json").write_text(json.dumps(voice, ensure_ascii=False, indent=1))
     print(f"{name}: {end - start:.1f}s in {target}\nsays: {said}")
 
 
