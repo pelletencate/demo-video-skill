@@ -44,19 +44,6 @@ def sample_of(name):
     return folder / "sample.wav", json.loads((folder / "voice.json").read_text())["text"]
 
 
-def pace_of(name):
-    """Syllables per second in a saved voice's sample, without its pauses; None when it isn't known."""
-    path = folder_of(name) / "voice.json"
-    return json.loads(path.read_text()).get("pace") if name not in BUILT_IN and path.exists() else None
-
-
-def pace(words):
-    """Syllables per second of what is said in `words`, leaving out pauses."""
-    spoken = [word for word in words if syllables(word["w"])]
-    pauses = sum(gap for one, two in zip(spoken, spoken[1:]) if (gap := two["s"] - one["e"]) > 0.15)
-    return round(sum(syllables(word["w"]) for word in spoken) / (spoken[-1]["e"] - spoken[0]["s"] - pauses), 2)
-
-
 def saved():
     return [json.loads(path.read_text())["name"] for path in sorted(VOICES.glob("*/voice.json"))]
 
@@ -102,7 +89,7 @@ def add(name, source, text, clean, model, language):
         target = folder_of(name)
         target.mkdir(parents=True, exist_ok=True)
         (target / "sample.wav").write_bytes(sample.read_bytes())
-        voice = {"name": name, "text": said, "pace": pace(inside)}
+        voice = {"name": name, "text": said}
         (target / "voice.json").write_text(json.dumps(voice, ensure_ascii=False, indent=1))
     print(f"{name}: {end - start:.1f}s in {target}\nsays: {said}")
 

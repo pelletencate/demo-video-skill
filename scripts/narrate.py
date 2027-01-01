@@ -1,7 +1,7 @@
 """Speaks each scene's narration with Ming 3.0, and finds when each word is said.
 
     bash python narrate.py <workdir> [--voice US_Emma] [--only 03_range 07_first] [--seed 1] [--language en]
-                           [--model small.en] [--backend cpu|vulkan] [--speed 1.0] [--pause 1.0]
+                           [--model small.en] [--backend cpu|vulkan] [--speed 1.0]
 
 Reads <workdir>/scenes.json: [{"id": "01_intro", "text": "..."}, ...]
 Writes <workdir>/tts/<id>.wav (48 kHz) and <workdir>/tts/<id>.words.json ([{"w", "s", "e"}], seconds).
@@ -11,12 +11,13 @@ Writes <workdir>/tts/<id>.wav (48 kHz) and <workdir>/tts/<id>.words.json ([{"w",
 Ming runs in audio.cpp: on Linux on a GPU that Vulkan can use, else on the CPU. When the GPU fails, the CPU takes
 over. --backend picks one, and then a failure is an error.
 
-Ming hurries through sentences and commas, and leaves noises at the end of what it says. So it speaks every phrase on
-its own; each is cut to its speech, slowed towards the pace of the voice's sample (a saved voice), and joined to the
-next with a pause. --speed and --pause scale the pace and the pauses.
+Ming reads a scene in one go, so that its sentences belong together. A scene too long for that is read in passages of
+whole sentences. Each is cut to its speech, which drops the noises Ming leaves at the end. A saved voice comes out
+hurried, so it is told to take a breath between sentences (BREATH) and is slowed (CLONE_TEMPO); built-in voices pause by
+themselves, and lose words when told to breathe. --speed scales the pace.
 
-Ming doesn't say when it speaks each word, so faster-whisper listens to every phrase (align.py). That also catches
-Ming's slips: now and then it skips, garbles or adds a few words, and then the phrase is spoken again with another
+Ming doesn't say when it speaks each word, so faster-whisper listens to every passage (align.py). That also catches
+Ming's slips: now and then it skips, garbles or adds a few words, and then the passage is spoken again with another
 seed, up to TRIES times. What still differs from the script is printed.
 """
 import argparse
@@ -40,12 +41,13 @@ import voices  # noqa: E402
 from voice_chain import level  # noqa: E402
 
 TRIES = 4
-CHUNK = 200        # characters Ming is given at a time; phrases are nearly always shorter
-SHORTEST = 3       # words; a pause around fewer sounds chopped, so "So, ..." stays whole
+LONGEST = 260      # characters in a passage: Ming's context holds about 40 s, of which a voice's sample takes up to 19
+CHUNK = 1000       # characters after which audio.cpp would split the text itself; passages stay far below it
+BREATH = " [Breathing] "  # the tag that has Ming take a breath
+CLONE_TEMPO = 0.88  # of a saved voice: what sounded natural to its speaker
 SENTENCE_END = re.compile(r"""(?:(?<=[.!?…])|(?<=[.!?…]["'”’)]))"""
                           r"(?<!\b(?:Dr|Mr|Ms|vs|St|No)\.)(?<!\bMrs\.)(?<!\b(?:e\.g|i\.e|etc)\.)\s+")
-PAUSES = {",": 0.09, ".": 0.28}  # seconds between phrases, on top of the 0.1-0.15 s in which speech fades in and out
-SLOWEST = 0.84     # stretching speech further than this is audible
+PAUSES = {",": 0.09, ".": 0.28}  # seconds between passages, on top of the 0.1-0.15 s in which speech fades in and out
 
 
 def threads():
@@ -117,34 +119,40 @@ def is_number(spoken):
     return any(c.isdigit() for c in spoken) and not any(c.isalpha() for c in spoken)
 
 
-def phrases(text):
-    """The text in the pieces Ming speaks: split after sentences and commas, but not into very short ones."""
-    pieces = []
+def passages(text):
+    """The text in the pieces Ming reads in one go: as many whole sentences as fit in LONGEST, of about equal length.
+    Only a sentence that is longer itself is split, at its commas."""
+    parts = []
     for sentence in SENTENCE_END.split(" ".join(text.split())):
-        parts = []
-        for part in re.split(r"(?<=[,;:])\s+|(?<=\s[–—])\s+", sentence):
-            if parts and min(len(parts[-1].split()), len(part.split())) < SHORTEST:
-                parts[-1] += " " + part
-            else:
-                parts.append(part)
-        pieces += parts
-    return [piece for piece in pieces if re.search(r"\w", piece)]
+        parts += [sentence] if len(sentence) <= LONGEST else re.split(r"(?<=[,;:])\s+|(?<=\s[–—])\s+", sentence)
+    parts = [part for part in parts if re.search(r"\w", part)]
+    left = sum(len(part) + 1 for part in parts)
+    pieces = []
+    while parts:
+        share = left / -(-left // LONGEST)
+        piece = parts.pop(0)
+        while parts and len(piece) + 1 + len(parts[0]) <= LONGEST and len(piece) + len(parts[0]) / 2 < share:
+            piece += " " + parts.pop(0)
+        pieces.append(piece)
+        left -= len(piece) + 1
+    return pieces
 
 
-def say(ming, whisper, texts, language, seed, folder):
-    """[(wav, heard, slips)] for each text: the best of up to TRIES readings."""
+def say(ming, whisper, texts, between, language, seed, folder):
+    """[(wav, heard, slips)] for each text: the best of up to TRIES readings. `between` goes between sentences."""
     folder.mkdir()
     best, seen, todo = [None] * len(texts), [[] for _ in texts], list(range(len(texts)))
     for attempt in range(TRIES):
         again = []
-        for index, wav in zip(todo, ming.speak([texts[i] for i in todo], folder / str(attempt), seed + attempt)):
+        for index, wav in zip(todo, ming.speak([between.join(SENTENCE_END.split(texts[i])) for i in todo],
+                                              folder / str(attempt), seed + attempt)):
             heard = align.hear(whisper, wav, language=language)
             slips = align.differences(heard, texts[index])
             if best[index] is None or align.misses(heard, texts[index]) < align.misses(best[index][1], texts[index]):
                 best[index] = wav, heard, slips
             # Whisper writes numbers as digits. What it hears the same way twice is how it writes it (a name), not a
             # slip.
-            if heard and all(is_number(spoken) for _, spoken in slips) or slips in seen[index]:
+            if heard and (all(is_number(spoken) for _, spoken in slips) or slips in seen[index]):
                 continue
             seen[index].append(slips)
             again.append(index)
@@ -152,19 +160,6 @@ def say(ming, whisper, texts, language, seed, folder):
         if not todo:
             break
     return best
-
-
-def rejoin(ming, whisper, texts, readings, language, seed, folder):
-    """Joins each phrase that Ming left unsaid, which another seed rarely changes, to the one before or after it, and has
-    the two spoken as one. Returns the new texts and readings."""
-    while len(texts) > 1 and (mute := [i for i, (_, heard, _) in enumerate(readings) if not heard]):
-        first = mute[0]
-        if first == len(texts) - 1 or first > 0 and texts[first - 1][-1] in ",;:–—":
-            first -= 1
-        both = f"{texts[first]} {texts[first + 1]}"
-        reading = say(ming, whisper, [both], language, seed, folder / f"{first}-{len(texts)}")
-        texts, readings = [*texts[:first], both, *texts[first + 2:]], [*readings[:first], *reading, *readings[first + 2:]]
-    return texts, readings
 
 
 def stretch(audio, rate, tempo, folder):
@@ -177,8 +172,8 @@ def stretch(audio, rate, tempo, folder):
     return sf.read(folder / "out.wav")[0]
 
 
-def join(readings, texts, pace, speed, pause, folder):
-    """(audio, rate, words) of a scene made of its phrases."""
+def join(readings, texts, tempo, folder):
+    """(audio, rate, words) of a scene made of its passages."""
     parts, words, at = [], [], align.LEAD_IN
     for index, ((wav, heard, _), text) in enumerate(zip(readings, texts)):
         audio, rate = sf.read(wav)
@@ -187,10 +182,7 @@ def join(readings, texts, pace, speed, pause, folder):
         fade = np.linspace(0, 1, min(int(0.012 * rate), len(cut)))
         cut[:len(fade)] *= fade
         cut[-len(fade):] *= fade[::-1]
-        # Halfway to the sample's own pace: all the way sounded slow, not at all sounded rushed.
-        syllables = align.syllables(text)
-        slower = max(SLOWEST, min(1.0, pace * (end - start) / syllables)) if pace and syllables else 1.0
-        said = stretch(cut, rate, speed * (1 + slower) / 2, folder)
+        said = stretch(cut, rate, tempo, folder)
         scale = len(said) / len(cut)
         if index == 0:
             parts.append(np.zeros(int(at * rate)))
@@ -198,7 +190,7 @@ def join(readings, texts, pace, speed, pause, folder):
             words.append({**word, **{key: round(at + min(max(word[key] - start, 0), end - start) * scale, 3)
                                      for key in ("s", "e")}})
         last = index == len(texts) - 1
-        rest = align.TAIL if last else PAUSES["," if text[-1] in ",;:–—" else "."] * pause
+        rest = align.TAIL if last else PAUSES["," if text[-1] in ",;:–—" else "."]
         parts += [said, np.zeros(int(rest * rate))]
         at += len(said) / rate + int(rest * rate) / rate
     return np.concatenate(parts), rate, words
@@ -214,7 +206,6 @@ if __name__ == "__main__":
     parser.add_argument("--model", default="small.en", help="faster-whisper model; small for other languages")
     parser.add_argument("--backend", choices=("cpu", "vulkan"))
     parser.add_argument("--speed", type=float, default=1.0, help="0.95 speaks a little slower")
-    parser.add_argument("--pause", type=float, default=1.0, help="2 doubles the pauses added between phrases")
     args = parser.parse_args()
 
     voice = voice_options(args.voice)
@@ -223,22 +214,21 @@ if __name__ == "__main__":
     out = args.workdir / "tts"
     out.mkdir(parents=True, exist_ok=True)
     ming, whisper = Ming(voice, args.language, args.backend), align.load_model(args.model)
+    between, tempo = (" ", args.speed) if args.voice in voices.BUILT_IN else (BREATH, args.speed * CLONE_TEMPO)
     total = 0.0
-    scenes = [(scene["id"], phrases(scene["text"])) for scene in json.loads((args.workdir / "scenes.json").read_text())
+    scenes = [(scene["id"], passages(scene["text"])) for scene in json.loads((args.workdir / "scenes.json").read_text())
               if not args.only or scene["id"] in args.only]
     if silent := [name for name, texts in scenes if not texts]:
         parser.error(f"no text to speak in {', '.join(silent)}")
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        readings = say(ming, whisper, [text for _, texts in scenes for text in texts], args.language, args.seed,
+        readings = say(ming, whisper, [text for _, texts in scenes for text in texts], between, args.language, args.seed,
                        folder / ".all")
         for name, texts in scenes:
             mine, readings = readings[:len(texts)], readings[len(texts):]
-            (folder / name).mkdir()
-            texts, mine = rejoin(ming, whisper, texts, mine, args.language, args.seed, folder / name)
-            if not mine[0][1]:
-                sys.exit(f"{name}: Ming said nothing. Try another --seed.")
-            audio, rate, words = join(mine, texts, voices.pace_of(args.voice), args.speed, args.pause, folder)
+            if not all(heard for _, heard, _ in mine):
+                sys.exit(f"{name}: Ming said nothing in {TRIES} tries. Try another --seed.")
+            audio, rate, words = join(mine, texts, tempo, folder)
             sf.write(folder / "scene.wav", audio, rate)
             length = len(audio) / rate
             level(folder / "scene.wav", out / f"{name}.wav", 0, length)

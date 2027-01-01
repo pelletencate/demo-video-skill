@@ -107,9 +107,9 @@ It writes `tts/<id>.wav` and `tts/<id>.words.json` with per-word timestamps and 
 
 A minute of speech takes one to two minutes on an M1 Pro's CPU, and longer on a small machine; the last line says how fast and on what. On Linux it uses a GPU that has a Vulkan driver, and the CPU when there is none or Ming fails on it. A small integrated GPU can be slower than the CPU: compare one scene with `--backend cpu` and `--backend vulkan`.
 
-**You can't hear it, so read its `check:` lines.** Ming now and then drops or adds words. `narrate.py` speaks every phrase separately, listens to it and speaks it again when it differs from the script; what still differs is printed as `check: the script says …, heard …`. A name or number that was only spelled differently is fine. For missing or extra words, render that scene with another `--seed`, or reword the passage.
+**You can't hear it, so read its `check:` lines.** Ming now and then drops or adds words. `narrate.py` listens to what Ming said and has it spoken again when it differs from the script; what still differs is printed as `check: the script says …, heard …`. A name or number that was only spelled differently is fine. For missing or extra words, render that scene with another `--seed`, or reword the passage.
 
-**Pace and pauses.** `narrate.py` cuts every phrase to its speech, adds the pauses, and slows a cloned voice towards the pace of its sample. Commas and full stops in `text` decide where it pauses, so punctuate for the ear. When the user finds it rushed or slow, use `--speed 0.95` or `--pause 1.5` instead of editing the audio.
+**Pace and pauses.** Ming reads each scene in one go. A cloned voice is also told to breathe between sentences and is slowed by 12%, because clones come out hurried; `narrate.py` does this by itself. Full stops in `text` decide where it pauses, so punctuate for the ear. When the user finds it rushed or slow, use `--speed 0.95` or `--speed 1.05` instead of editing the audio.
 
 **A clone of the user's voice.** Only clone the user, or someone who the user says agreed to it. `voices.py list` shows the saved voices; ask which to use, or make one from 15 to 19 seconds of natural speech in a quiet room:
 
