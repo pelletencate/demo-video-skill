@@ -20,6 +20,11 @@ hint() {
   fi
 }
 
+# has <folder> <pattern>: whether something in the folder matches the pattern, in any case
+has() {
+  [[ -n "$(find "$1/${2%/*}" -maxdepth 1 -mindepth 1 -iname "${2##*/}" 2>/dev/null | head -1)" ]]
+}
+
 command -v agent-browser >/dev/null ||
   missing+=("$(hint "agent-browser (records the browser)" "https://github.com/vercel-labs/agent-browser")")
 if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
@@ -40,27 +45,30 @@ fi
 
 if [[ -n "${DEMO_VIDEO_VENV:-}" ]]; then
   [[ -x "$DEMO_VIDEO_VENV/bin/python" ]] || missing+=("$(hint "the Python environment at $DEMO_VIDEO_VENV")")
-  ls "${DEMO_VIDEO_HF_HOME:-}/hub" 2>/dev/null | grep -qi kokoro ||
-    missing+=("$(hint "Kokoro's model in ${DEMO_VIDEO_HF_HOME:-DEMO_VIDEO_HF_HOME}")")
+  hf="${DEMO_VIDEO_HF_HOME:-DEMO_VIDEO_HF_HOME}"
+  for need in "hub/*ming-3.0-tts*gguf" "hub/*faster-whisper*" "audio.cpp/*"; do
+    has "$hf" "$need" || missing+=("$(hint "$need in $hf, from scripts/fetch_model.py")")
+  done
 else
-  command -v uv >/dev/null || missing+=("uv (runs Kokoro and Pillow on Python 3.12): https://docs.astral.sh/uv/")
+  command -v uv >/dev/null || missing+=("uv (runs the Python scripts on Python 3.12): https://docs.astral.sh/uv/")
   if command -v uv >/dev/null && ! uv python find 3.12 >/dev/null 2>&1; then
     warn+=("Python 3.12 is not installed yet; uv downloads it on first use")
   fi
-  if ! ls "${HF_HOME:-$HOME/.cache/huggingface}/hub" 2>/dev/null | grep -qi kokoro; then
+  hf="${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}"
+  if ! has "$hf" "hub/*ming-3.0-tts*gguf" || ! has "$hf" "hub/*faster-whisper*"; then
     curl -s -o /dev/null --max-time 5 https://huggingface.co ||
-      missing+=("network access to huggingface.co (the Kokoro model is not cached yet)")
+      missing+=("network access to huggingface.co (the speech models are not cached yet)")
+  fi
+  if ! has "$hf" "audio.cpp/*"; then
+    curl -s -o /dev/null --max-time 5 https://github.com ||
+      missing+=("network access to github.com (audio.cpp, which runs Ming, is not downloaded yet)")
   fi
 fi
 
-# Only the user's own voice (teleprompter.py) needs this, so it warns instead of blocking.
-if [[ -z "${DEMO_VIDEO_VENV:-}" ]] && ! ls "${HF_HOME:-$HOME/.cache/huggingface}/hub" 2>/dev/null | grep -qi whisper; then
-  curl -s -o /dev/null --max-time 5 https://huggingface.co ||
-    warn+=("no network access to huggingface.co for the speech model; recording in the user's own voice is unavailable")
-fi
-
-command -v espeak-ng >/dev/null ||
-  warn+=("espeak-ng is missing; unknown words such as product names may be mispronounced")
+case "$(uname -sm)" in
+  "Darwin arm64" | "Darwin x86_64" | "Linux x86_64" | "Linux aarch64") ;;
+  *) missing+=("a machine audio.cpp has a build for: macOS, or Linux on x86_64 or aarch64 (this is $(uname -sm))") ;;
+esac
 has_font=""
 for font in "${fonts[@]}"; do
   [[ -f "$font" ]] && has_font=1

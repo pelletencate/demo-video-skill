@@ -7,7 +7,7 @@
 <!--
   Served by teleprompter.py. The text sits at the top centre of the screen, right under the camera, so reading it
   looks like looking into the lens. Space records (after a 3-second countdown) and stops; Backspace discards a take.
-  Text longer than the window scrolls during a take at Kokoro's pace, so the line being read stays second from the top, under the line just read.
+  Text longer than the window scrolls during a take at the generated voice's pace, so the line being read stays second from the top, under the line just read.
   - and + change the text size, [ and ] slow the scrolling down or speed it up.
   The page goes full-screen on the first take, or with F, so the text sits right under the camera.
   Hold T (or the button) to talk to Claude: what to change in the text, or an example of how it should sound.
@@ -155,7 +155,7 @@
     <button id="smaller" title="Smaller text">A− <kbd>-</kbd></button>
     <button id="larger" title="Larger text">A+ <kbd>+</kbd></button>
     <button id="slower" title="Scroll long text more slowly">Slower <kbd>[</kbd></button>
-    <span id="pace" title="Scrolling pace, relative to Kokoro's reading"></span>
+    <span id="pace" title="Scrolling pace, relative to the generated voice"></span>
     <button id="faster" title="Scroll long text faster">Faster <kbd>]</kbd></button>
     <button id="fullscreen" title="Full screen puts the text right under the camera">Full screen <kbd>F</kbd></button>
     <button id="done" title="Close the teleprompter">Done</button>
@@ -227,7 +227,7 @@ function render () {
 
   const cues = !hasSteps(current) || current.status !== 'recorded' ? ''
     : current.session.confirmed ? ' · cues set' : ' · cues not confirmed yet'
-  const label = { kokoro: `not recorded yet${current.text ? `, about ${current.estimate}s` : ''}`,
+  const label = { generated: `not recorded yet${current.text ? `, about ${current.estimate}s` : ''}`,
     recorded: `recorded, ${current.length?.toFixed(1)}s${cues}`,
     stale: 'text changed since this take: record it again' }[current.status]
   $('#rec-label').textContent = {
@@ -235,11 +235,11 @@ function render () {
   }[app.phase] || `${app.index + 1} / ${app.scenes.length} · ${current.id} · ${label}`
 
   $('#record-label').textContent = { counting: 'Cancel', recording: 'Stop', processing: 'Working…' }[app.phase] ||
-    (awaiting(current) ? 'Confirm cues' : current.status === 'kokoro' ? 'Record' : 'Retake')
+    (awaiting(current) ? 'Confirm cues' : current.status === 'generated' ? 'Record' : 'Retake')
   const busy = ['counting', 'recording', 'processing'].includes(app.phase)
   $('#record').disabled = app.phase === 'processing' || app.phase === 'editing' || !app.stream
   for (const id of ['#prev', '#next', '#edit', '#done', '#camera', '#mic']) { if ($(id)) $(id).disabled = busy } // no camera without a face
-  $('#play').disabled = busy || current.status === 'kokoro'
+  $('#play').disabled = busy || current.status === 'generated'
   $('#retake').hidden = !awaiting(current) // otherwise the main button already says Retake
   $('#retake').disabled = busy || app.phase === 'editing' || !app.stream
   $('#talk').disabled = busy || app.phase === 'editing' || !app.stream
@@ -277,7 +277,7 @@ function renderResult (current) {
     }
   }
   for (const note of notes) parts.push(`<div class="note ${note.kind}">${describe(note)}</div>`)
-  if (current.status !== 'kokoro' && !hasSteps(current) && !notes.some(note => note.kind !== 'fixed')) {
+  if (current.status !== 'generated' && !hasSteps(current) && !notes.some(note => note.kind !== 'fixed')) {
     parts.push(app.takes
       ? '<div class="note good">The timing fits the recorded browser actions.</div>'
       : '<div class="note">No browser takes yet, so the timing is not checked.</div>')
@@ -408,7 +408,7 @@ async function record () {
 function timer () {
   if (app.phase !== 'recording') return
   const now = performance.now()
-  app.read += (now - app.tickedAt) / 1000 * app.rate // seconds of Kokoro's reading covered so far
+  app.read += (now - app.tickedAt) / 1000 * app.rate // seconds of the generated reading covered so far
   app.tickedAt = now
   $('#rec-label').textContent = `recording ${((now - app.startedAt) / 1000).toFixed(1)}s: ` +
     'space to stop, Backspace to discard'
@@ -416,9 +416,9 @@ function timer () {
   setTimeout(timer, 100)
 }
 
-// -- long text: scrolled at Kokoro's pace, so the line being read stays near the top -----------
+// -- long text: scrolled at the generated voice's pace, so the line being read stays near the top -----------
 
-const FALLBACK_WORD = 0.4 // seconds per word (150 a minute) where Kokoro's timing is unknown
+const FALLBACK_WORD = 0.4 // seconds per word (150 a minute) where the generated voice's timing is unknown
 
 function wordAt (seconds) {
   const words = $('#text').querySelectorAll('.w').length
@@ -627,8 +627,8 @@ document.addEventListener('keydown', event => {
   if (['counting', 'recording', 'processing'].includes(app.phase)) return
   if (event.key === 'ArrowRight') go(app.index + 1)
   else if (event.key === 'ArrowLeft') go(app.index - 1)
-  else if (event.key.toLowerCase() === 'p' && scene().status !== 'kokoro') play()
-  else if (event.key.toLowerCase() === 'r' && scene().status !== 'kokoro' && app.stream) startTake()
+  else if (event.key.toLowerCase() === 'p' && scene().status !== 'generated') play()
+  else if (event.key.toLowerCase() === 'r' && scene().status !== 'generated' && app.stream) startTake()
   else if (event.key.toLowerCase() === 'e') { event.preventDefault(); toggleEdit() }
 })
 

@@ -1,11 +1,11 @@
 ---
 name: demo-video
-description: Produce a narrated, subtitled screen-recorded demo video of a web app feature — scripted browser interactions recorded with agent-browser, a voiceover from local Kokoro or in the user's own voice (and face) read off a browser teleprompter, and subtitles burned in with ffmpeg. Use whenever the user wants a demo video, walkthrough, screencast, feature tour, explainer or recorded demo of something in their app, wants to "show" a feature to a team, customers or stakeholders as a video, or asks for a voiceover or subtitles on a recording — even if they don't say "skill" or name any of these tools.
+description: Produce a narrated, subtitled screen-recorded demo video of a web app feature — scripted browser interactions recorded with agent-browser, a voiceover generated locally with Ming 3.0 (optionally in a clone of the user's voice) or read by the user (voice and face) off a browser teleprompter, and subtitles burned in with ffmpeg. Use whenever the user wants a demo video, walkthrough, screencast, feature tour, explainer or recorded demo of something in their app, wants to "show" a feature to a team, customers or stakeholders as a video, or asks for a voiceover or subtitles on a recording — even if they don't say "skill" or name any of these tools.
 ---
 
 # Demo video
 
-Turns a feature into a short video: real interactions in a real browser, a voiceover that explains what is on screen, and subtitles. Everything runs locally: agent-browser records, Kokoro speaks (or the user does, on a teleprompter, with faster-whisper finding each word), ffmpeg and Pillow assemble.
+Turns a feature into a short video: real interactions in a real browser, a voiceover that explains what is on screen, and subtitles. Everything runs locally: agent-browser records, Ming 3.0 speaks (or the user does, on a teleprompter), faster-whisper finds each word, ffmpeg and Pillow assemble.
 
 The one idea that makes it work: **the narration is the clock, and the scenario names its steps, not words.** The scenario marks each step of a scene as a *beat* (`s.beat("open_filters", "click the Filters button")`) and records without waiting for anyone: actions run back to back, and assembly freezes the frame wherever the narration needs more time. Which word of the narration a beat waits for is decided afterwards, once there is a narration, and kept in `cues.json`. So the browser can be recorded while the voiceover is still being written, and the voice can change without recording the browser again. Never time narration to a recording; a recording's pace drifts, a WAV's doesn't.
 
@@ -17,7 +17,7 @@ This skill's scripts sit in `scripts/` under its base directory, the one shown a
 export SCRIPTS=<base directory>/scripts; bash $SCRIPTS/preflight.sh
 ```
 
-It checks for `agent-browser` and a Chrome for it, `ffmpeg`/`ffprobe` with libx264, and Kokoro's Python environment and model: either preinstalled (`DEMO_VIDEO_VENV` is set), or `uv` (which runs Kokoro and Pillow on Python 3.12 whatever the system Python is) plus access to Hugging Face. **If it exits non-zero, stop**: tell the user what is missing and how to install it, and don't start on the script, the data or the recording. Don't substitute another TTS engine, recorder or a silent video without asking — the result would not be what they asked for. Its warnings (no `espeak-ng`, no system font) don't block; mention them.
+It checks for `agent-browser` and a Chrome for it, `ffmpeg`/`ffprobe` with libx264, and the Python environment, audio.cpp and the speech models: either preinstalled (`DEMO_VIDEO_VENV` is set), or `uv` (which runs the scripts on Python 3.12 whatever the system Python is) plus access to GitHub and Hugging Face. **If it exits non-zero, stop**: tell the user what is missing and how to install it, and don't start on the script, the data or the recording. Don't substitute another TTS engine, recorder or a silent video without asking — the result would not be what they asked for. Its warnings (such as no system font) don't block; mention them.
 
 `$SCRIPTS/python` runs the Python scripts below on the environment the skill's `uv.lock` pins; scenarios read `$SCRIPTS` too. Keep all working files in one demo directory (`DEMO`, an absolute path) in the scratchpad, outside the repository. If you can write only inside the repository, or the video is to be attached to a pull request from there, use a folder in it that git ignores instead: `tmp/demo-video/<name>` when `git check-ignore -q tmp/demo-video` succeeds, otherwise another folder it confirms is ignored, so nothing in it can be committed. Don't edit `.gitignore` for this without asking.
 
@@ -29,7 +29,7 @@ Read what describes the feature: its user-facing copy (labels, tooltips, help pa
 
 Pick a protagonist (a fictional business that would really use the feature) and a question the feature answers for them. A demo that walks one concrete scenario from question to answer beats a tour of every control.
 
-Ask the user only what changes the video: audience (customers or the team) and target length. **Always ask who narrates, as its own question**: a Kokoro voice, or the user themselves on the teleprompter (step 6), with their face in a bubble or voice only. Defaults: customers, ~3 minutes, `af_heart`. Their own voice needs them at their computer, so it is never the default, and a subagent or a run without check-ins uses Kokoro. Skip the questions they have already answered or made moot — someone who asked for the whole thing end to end without check-ins, or who is clearly not around to answer, gets the defaults and no outline review.
+Ask the user only what changes the video: audience (customers or the team) and target length. **Always ask who narrates, as its own question**: a generated voice, a clone of their own voice, or the user themselves on the teleprompter (step 6), with their face in a bubble or voice only. Defaults: customers, ~3 minutes, `US_Emma`. A clone is never the default: use one only when the user asks for it or picks it. Reading it themselves needs them at their computer, so it isn't the default either, and a subagent or a run without check-ins uses `US_Emma`. Skip the questions they have already answered or made moot — someone who asked for the whole thing end to end without check-ins, or who is clearly not around to answer, gets the defaults and no outline review.
 
 ### 2. Make demo data that tells the story
 
@@ -89,21 +89,40 @@ Every action must leave the page settled before the next beat, since that last f
 
 ### 6. The voiceover, scene by scene
 
-**Who narrates is always its own question, asked once, in interactive sessions:** the user's own voice (and face), or Kokoro. Either way each scene goes through the same loop: a script is proposed from the scene's intent and beats, the user shapes it, it is spoken, and the agent checks that the words fit the beats before the words they wait for are fixed in `cues.json`. A subagent, or a user who asked for no check-ins, gets Kokoro and the agent's own script.
+**Who narrates is always its own question, asked once, in interactive sessions:** a generated voice, a clone of the user's voice, or the user reading it (voice and face). Either way each scene goes through the same loop: a script is proposed from the scene's intent and beats, the user shapes it, it is spoken, and the agent checks that the words fit the beats before the words they wait for are fixed in `cues.json`. A subagent, or a user who asked for no check-ins, gets `US_Emma` and the agent's own script.
 
 **Writing a proposal.** Read `references/script-style.md` first: it has before/after pairs from a script the narrator rewrote scene by scene. Base the text on the scene's `intent` and its beats (`bash python tp.py $DEMO beats <scene>` prints them with the storyboard's timings), say what the viewer is looking at in the order they see it, and let each beat's sentence come right where the action happens. Name a control by its type and its on-screen label ("the Filters button"). Follow the project's vocabulary rules (glossaries, reserved words) in the narration as in code. Length: a person speaks about 150 words a minute and each beat's actions take a second or two, so a scene's text is usually 40–80 words; the page shows an estimate.
 
 **Checking a script against the beats.** For each beat, in order, find the word of the narration where the viewer should start looking at what the beat does: the label or name it speaks ("Filters" in "the Filters button"), or the verb when the action is the point. The words must come in the same order as the beats, and the gap to the next beat's word should be at least about 0.6 × the earlier beat's `seconds` (assembly speeds a late action up to 1.5× and pauses the narration up to 0.7 s at a sentence or comma break; anything beyond that is reported late). If the words don't name a beat, or two beats are crammed into one phrase, say what to change ("say what the second click does before 'then'") instead of settling.
 
-#### 6a. Kokoro
+#### 6a. A generated voice
 
-Put the user-approved proposals into `scenes.json` as `text` and render them:
+Put the user-approved proposals into `scenes.json` as `text` and render them, with `run_in_background`:
 
 ```bash
 export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/narrate.py $DEMO
 ```
 
-It writes `tts/<id>.wav` and `tts/<id>.words.json` with per-word timestamps and prints each scene's length. Re-render single scenes with `--only <id> ...`. Voices: `af_heart` (most natural US), `am_michael`, `bf_emma` (British); the first letter picks the language. For Kokoro, spell numbers out where they read oddly ("twenty-five percent"). Then check each scene against its beats (`tp.py beats <scene>` shows the words with times) and place the words: `echo '{"open_filters": {"word": "Filters"}, …}' | python3 -I $SCRIPTS/tp.py $DEMO place <scene>`. It rejects a map with a missing beat, a word that isn't in the narration, or an order that doesn't match the beats.
+It writes `tts/<id>.wav` and `tts/<id>.words.json` with per-word timestamps and prints each scene's length. The first run downloads audio.cpp and the models, about 2.3 GB. Re-render single scenes with `--only <id> ...`. Voices (`--voice`): `US_Emma` (the default), `US_James`, `UK_George`, `UK_Charlotte`, or a saved one (below). Write numbers, dates and abbreviations out ("twenty-five percent").
+
+A minute of speech takes one to two minutes on an M1 Pro's CPU, and longer on a small machine; the last line says how fast and on what. On Linux it uses a GPU that has a Vulkan driver, and the CPU when there is none or Ming fails on it. A small integrated GPU can be slower than the CPU: compare one scene with `--backend cpu` and `--backend vulkan`.
+
+**You can't hear it, so read its `check:` lines.** Ming now and then drops or adds words. `narrate.py` listens to what Ming said and has it spoken again when it differs from the script; what still differs is printed as `check: the script says …, heard …`. A name or number that was only spelled differently is fine. For missing or extra words, render that scene with another `--seed`, or reword the passage.
+
+**Pace and pauses.** Ming reads each scene in one go. A cloned voice is also told to breathe between sentences and is slowed by 12%, because clones come out hurried; `narrate.py` does this by itself. Full stops in `text` decide where it pauses, so punctuate for the ear. When the user finds it rushed or slow, use `--speed 0.95` or `--speed 1.05` instead of editing the audio.
+
+**A clone of the user's voice.** Only clone the user, or someone who the user says agreed to it. `voices.py list` shows the saved voices; ask which to use, or make one from 15 to 19 seconds of natural speech in a quiet room:
+
+```bash
+export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/voices.py add "<name>" <recording>              # any audio or video file
+export SCRIPTS=… DEMO=…; bash $SCRIPTS/python $SCRIPTS/voices.py add "<name>" --take $DEMO <scene>     # or a teleprompter take
+```
+
+The energy of the sample is the energy of the clone. Someone who sounds flat reading aloud should talk freely instead; then cut out every "uh", stumble and breath at a cut, but keep the natural pauses. `voices.py` ends the sample exactly where the speech ends, because Ming goes on from there: a breath becomes a noise, and silence makes it skip phrases.
+
+Without a recording, let them read one scene on the teleprompter (6c, `--no-face`) and use that take. It prints what is said in the sample. Show that to the user: Ming needs it word for word, so when it is wrong, add the voice again with `--text "…"`. Then render with `--voice "<name>"`. The voice stays in `~/.config/demo-video/voices/` for the next demo. Play them one scene before rendering the rest: only they can tell whether it sounds like them. In the final report, say that the voice is a clone.
+
+Then check each scene against its beats (`tp.py beats <scene>` shows the words with times) and place the words: `echo '{"open_filters": {"word": "Filters"}, …}' | python3 -I $SCRIPTS/tp.py $DEMO place <scene>`. It rejects a map with a missing beat, a word that isn't in the narration, or an order that doesn't match the beats.
 
 #### 6b. The room (own voice)
 
@@ -145,7 +164,7 @@ Tell the user, briefly, before they start:
 
 Every take goes through `voice_chain.py`: noise reduction learned from its own countdown, a high-pass, the room's band compressors, a compressor, loudness to −16 LUFS, a limiter, and a 50 ms fade at each end. The first run asks for camera and microphone access in the browser, and macOS may ask too. It downloads the speech model (about 500 MB) once. Each take writes `tts/<id>.wav` and `.words.json`. The transcript of the take becomes the scene's text, and subtitles come from it. Editing the text by keyboard still works, and cues tied to words (`s.at`) move with it; the steps (beats) keep their placed words until the scene is recorded again.
 
-When it exits, it prints each scene's status. Scenes still on `kokoro` have no take; ask whether that is intended.
+When it exits, it prints each scene's status. Scenes still on `generated` have no take; ask whether that is intended.
 
 #### 6d. Learn from the takes (own voice)
 
@@ -188,6 +207,6 @@ Then stop whatever you started for the demo and hand the video over: on the user
 - Whisper invents sentences in noise or silence ("…link in the description below…"). `align.py` filters non-speech out first; if the page's "Heard:" line doesn't match what was said, check the microphone selection.
 - A sandboxed shell usually can't reach the camera or microphone. That is why the teleprompter records in the browser, where the browser asks for access itself. `room.py measure` records with ffmpeg, so the terminal needs microphone access.
 - Blanket noise reduction (ffmpeg's `afftdn`) took ~11 dB off everything above 4 kHz. The profile-based reduction in `voice_chain.py` takes its noise sample from the quietest parts of the countdown, so the key press that starts a take stays out of it. It is not agent-browser's Chrome: that one records the app, headless.
-- Kokoro splits long text into chunks; `narrate.py` offsets each chunk's word timestamps, so cue by beat or word, never by guessed seconds.
+- Rendering a scene again changes its timing, even with the same text. Cue by beat or word, never by guessed seconds.
 - A beat only means something once a word is placed on it (`cues.json`). Assembly reports `unplaced` beats and stops there; a scene whose narration changed after its cues were confirmed needs them checked again (the teleprompter clears them when the scene is recorded again).
 - The teleprompter's events and the agent's answers go through `<workdir>/events.jsonl` and `tp.py`. Editing `scenes.json` or `cues.json` by hand while the page runs races with it.
